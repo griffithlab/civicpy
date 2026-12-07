@@ -427,9 +427,9 @@ class TestMolecularProfiles(object):
 
     def test_properties(self):
         mp = civic.get_molecular_profile_by_id(4432)
-        assert len(mp.evidence_sources) == 11
+        assert len(mp.evidence_sources) == 12
         assert mp.summary == mp.description
-        assert len(mp.evidence_items) == 12
+        assert len(mp.evidence_items) == 13
         assert len(mp.assertions) == 0
         assert len(mp.variants) == 2
         assert len(mp.sources) == 0
@@ -811,9 +811,12 @@ class TestSource(object):
         assert s.source_type == "ASH"
 
     def test_get_asco_source_by_id(self):
-        s = civic.get_asco_source_by_id("144555")
-        assert s.citation_id == "144555"
-        assert s.asco_abstract_id == 5005
+        doi = "10.1200/JCO.2017.35.15_suppl.5005"
+
+        s = civic.get_asco_source_by_id(doi)
+
+        assert s.citation_id == doi
+        assert s.asco_abstract_id == "5005"
         assert s.source_type == "ASCO"
 
 
