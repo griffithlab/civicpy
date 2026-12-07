@@ -811,8 +811,11 @@ class TestSource(object):
         assert s.source_type == "ASH"
 
     def test_get_asco_source_by_id(self):
-        s = civic.get_asco_source_by_id("144555")
-        assert s.citation_id == "144555"
+        doi = "10.1200/JCO.2017.35.15_suppl.5005"
+
+        s = civic.get_asco_source_by_id(doi)
+
+        assert s.citation_id == doi
         assert s.asco_abstract_id == "5005"
         assert s.source_type == "ASCO"
 
