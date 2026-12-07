@@ -211,6 +211,9 @@ Here's an example of how to export all variants from CIViC to VCF::
 GKS JSON
 --------
 
+VRS, Cat-VRS, and VA-Spec are part of the Genomic Knowledge Model (GKM),
+developed by the GA4GH Genomic Knowledge Standards (GKS) work stream.
+
 GKS JSON files are written using the :class:`civicpy.exports.civic_gks_writer.CivicGksWriter`
 class to which you add :class:`civicpy.exports.civic_gks_record.CivicGksClinSigAssertion`
 or :class:`civicpy.exports.civic_gks_record.CivicGksOncogenicAssertion` during
