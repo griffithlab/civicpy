@@ -2,14 +2,26 @@
 
 * CIViC Predictive, Prognostic, and Diagnostic Assertions map to Variant
   Clinical Significance Statements that follow the AMP/ASCO/CAP 2017 guidelines
+* CIViC Oncogenic Assertions map to Variant Oncogenicity Statements that follow
+  the ClinGen/CGC/VICC Oncogenicity 2022 guidelines
 """
 
 import logging
 import re
+from dataclasses import dataclass
 from enum import Enum
 from types import MappingProxyType
+from typing import ClassVar
 
-from ga4gh.cat_vrs.models import CategoricalVariant
+from ga4gh.cat_vrs.models import (
+    CategoricalVariant,
+    Constraint,
+    CopyChangeConstraint,
+    DefiningAlleleConstraint,
+    DefiningLocationConstraint,
+    FeatureContextConstraint,
+)
+from ga4gh.cat_vrs.relations import LIFTOVER_TO_RELATION, TRANSLATION_OF_RELATION
 from ga4gh.core.models import (
     Coding,
     ConceptMapping,
@@ -17,6 +29,7 @@ from ga4gh.core.models import (
     MappableConcept,
     MembershipOperator,
     Relation,
+    code,
     iriReference,
 )
 from ga4gh.va_spec.aac_2017 import (
@@ -30,6 +43,7 @@ from ga4gh.va_spec.aac_2017 import (
 )
 from ga4gh.va_spec.base import (
     Agent,
+    CcvClassification,
     ConditionSet,
     Contribution,
     DiagnosticPredicate,
@@ -38,15 +52,25 @@ from ga4gh.va_spec.base import (
     Method,
     PrognosticPredicate,
     Statement,
+    StrengthCode,
     System,
     TherapeuticResponsePredicate,
     TherapyGroup,
     VariantClinicalSignificanceProposition,
     VariantDiagnosticProposition,
+    VariantOncogenicityProposition,
     VariantPrognosticProposition,
     VariantTherapeuticResponseProposition,
 )
-from ga4gh.vrs.models import Expression, Syntax
+from ga4gh.va_spec.ccv_2022 import (
+    METHOD as CCV_METHOD,
+)
+from ga4gh.va_spec.ccv_2022 import (
+    VariantOncogenicityEvidenceLine,
+    VariantOncogenicityStatement,
+)
+from ga4gh.va_spec.ccv_2022.derived_evidence import derive_onco_evidence_attributes
+from ga4gh.vrs.models import Allele, CopyNumberChange, Expression, Syntax, Variation
 from pydantic import BaseModel
 
 from civicpy.civic import (
@@ -63,6 +87,10 @@ from civicpy.civic import (
     Phenotype,
     Source,
     Therapy,
+)
+from civicpy.exports.variation_normalizer import (
+    VariationNormalizerDataProxy,
+    VariationNormalizerRESTDataProxy,
 )
 
 _logger = logging.getLogger(__name__)
@@ -95,6 +123,29 @@ class CivicEvidenceAssertionType(str, Enum):
     PREDICTIVE = "PREDICTIVE"
     PROGNOSTIC = "PROGNOSTIC"
     DIAGNOSTIC = "DIAGNOSTIC"
+    ONCOGENIC = "ONCOGENIC"
+
+
+class CivicSignificance(str, Enum):
+    """Define constraints for significance values
+
+    Not exhaustive. Only supports those that can be represented by GKS.
+    """
+
+    # Oncogenicity
+    BENIGN = "BENIGN"
+    LIKELY_BENIGN = "LIKELY_BENIGN"
+    LIKELY_ONCOGENIC = "LIKELY_ONCOGENIC"
+    ONCOGENIC = "ONCOGENIC"
+    UNCERTAIN_SIGNIFICANCE = "UNCERTAIN_SIGNIFICANCE"
+
+    # Clinical Significance / impact
+    BETTER_OUTCOME = "BETTER_OUTCOME"
+    POOR_OUTCOME = "POOR_OUTCOME"
+    POSITIVE = "POSITIVE"
+    NEGATIVE = "NEGATIVE"
+    RESISTANCE = "RESISTANCE"
+    SENSITIVITY_RESPONSE = "SENSITIVITYRESPONSE"
 
 
 CLINICAL_SIGNIFICANCE_ASSERTION_TYPES = [
@@ -102,17 +153,20 @@ CLINICAL_SIGNIFICANCE_ASSERTION_TYPES = [
     CivicEvidenceAssertionType.PROGNOSTIC.value,
     CivicEvidenceAssertionType.DIAGNOSTIC.value,
 ]
+ONCOGENIC_ASSERTION_TYPES = [CivicEvidenceAssertionType.ONCOGENIC.value]
 
 
 class ClinVarSubmissionType(str, Enum):
     """Define supported submission types to ClinVar"""
 
     CLINICAL_IMPACT = "clinical_impact"
+    ONCOGENICITY = "oncogenicity"
 
 
 ASSERTION_TYPES_BY_CLINVAR_SUBMISSION_TYPE = MappingProxyType(
     {
         ClinVarSubmissionType.CLINICAL_IMPACT: CLINICAL_SIGNIFICANCE_ASSERTION_TYPES,
+        ClinVarSubmissionType.ONCOGENICITY: ONCOGENIC_ASSERTION_TYPES,
     }
 )
 
@@ -148,16 +202,21 @@ CIVIC_EVIDENCE_LEVEL_TO_NAME = MappingProxyType(
     }
 )
 
-
+_IS_ONCOGENIC_FOR_PREDICATE = "isOncogenicFor"
 # CIViC significance to GKS predicate
 CLIN_SIG_TO_PREDICATE = MappingProxyType(
     {
-        "SENSITIVITYRESPONSE": TherapeuticResponsePredicate.SENSITIVITY,
-        "RESISTANCE": TherapeuticResponsePredicate.RESISTANCE,
-        "POOR_OUTCOME": PrognosticPredicate.WORSE_OUTCOME,
-        "BETTER_OUTCOME": PrognosticPredicate.BETTER_OUTCOME,
-        "POSITIVE": DiagnosticPredicate.INCLUSIVE,
-        "NEGATIVE": DiagnosticPredicate.EXCLUSIVE,
+        CivicSignificance.SENSITIVITY_RESPONSE.value: TherapeuticResponsePredicate.SENSITIVITY,
+        CivicSignificance.RESISTANCE: TherapeuticResponsePredicate.RESISTANCE,
+        CivicSignificance.POOR_OUTCOME: PrognosticPredicate.WORSE_OUTCOME,
+        CivicSignificance.BETTER_OUTCOME: PrognosticPredicate.BETTER_OUTCOME,
+        CivicSignificance.POSITIVE: DiagnosticPredicate.INCLUSIVE,
+        CivicSignificance.NEGATIVE: DiagnosticPredicate.EXCLUSIVE,
+        CivicSignificance.BENIGN: _IS_ONCOGENIC_FOR_PREDICATE,
+        CivicSignificance.LIKELY_BENIGN: _IS_ONCOGENIC_FOR_PREDICATE,
+        CivicSignificance.LIKELY_ONCOGENIC: _IS_ONCOGENIC_FOR_PREDICATE,
+        CivicSignificance.ONCOGENIC: _IS_ONCOGENIC_FOR_PREDICATE,
+        CivicSignificance.UNCERTAIN_SIGNIFICANCE: _IS_ONCOGENIC_FOR_PREDICATE,
     }
 )
 
@@ -173,6 +232,25 @@ VARIANT_ORIGIN_TO_ALLELE_ORIGIN = MappingProxyType(
         "UNKNOWN": "unknown",
     }
 )
+
+
+class CategoricalVariationType(str, Enum):
+    """Supported categorical variation type extension values."""
+
+    CATEGORICAL_CNV = "CategoricalCnv"
+    FEATURE_CONTEXT = "FeatureContext"
+    PROTEIN_SEQUENCE_CONSEQUENCE = "ProteinSequenceConsequence"
+    UNDEFINED = "Undefined"
+
+
+@dataclass(frozen=True)
+class CategoricalVariantContext:
+    """Container for Cat-VRS constraints and metadata."""
+
+    constraints: list[Constraint]
+    constraint_variation: Variation | None
+    member_syntaxes: list[Syntax]
+    categorical_variation_type: CategoricalVariationType
 
 
 # SNP pattern
@@ -222,7 +300,8 @@ class CivicGksGene(MappableConcept):
             extensions=self.get_extensions(gene),
         )
 
-    def get_mappings(self, gene: Gene) -> list[ConceptMapping] | None:
+    @staticmethod
+    def get_mappings(gene: Gene) -> list[ConceptMapping] | None:
         """Get mappings for CIViC gene
 
         :param gene: CIViC gene record
@@ -246,7 +325,8 @@ class CivicGksGene(MappableConcept):
 
         return mappings
 
-    def get_extensions(self, gene: Gene) -> list[Extension] | None:
+    @staticmethod
+    def get_extensions(gene: Gene) -> list[Extension] | None:
         """Get extensions for CIViC gene
 
         :param gene: CIViC gene record
@@ -265,62 +345,153 @@ class CivicGksGene(MappableConcept):
 
 
 class CivicGksMolecularProfile(CategoricalVariant):
-    """Class for representing CIViC Molecular Profile as CategoricalVariant
+    """Represent a CIViC molecular profile as a Cat-VRS categorical variant.
+
+    The shared variation normalizer is initialized lazily with the REST data proxy.
+    Downstream users may configure another :class:`VariationNormalizerDataProxy`
+    implementation before constructing molecular profiles.
+
+    Simple molecular profiles containing one gene variant are represented as follows:
+
+    * Gene-level mutation profiles use a feature-context constraint.
+    * Profiles normalized to a VRS Allele use a defining-allele constraint and
+      include successfully normalized coding and genomic HGVS expressions as
+      members.
+    * Profiles normalized to a VRS Copy Number Change use copy-change and
+      defining-location constraints.
+    * Profiles that cannot be normalized retain their CIViC metadata and use the
+      ``Undefined`` categorical variation type without constraints or members.
 
     :param molecular_profile: CIViC molecular profile record
     """
+
+    _variation_normalizer: ClassVar[VariationNormalizerDataProxy | None] = None
+
+    @classmethod
+    def configure_variation_normalizer(
+        cls, variation_normalizer: VariationNormalizerDataProxy
+    ) -> None:
+        """Configure the shared Variation Normalizer backend.
+
+        Call this method before constructing any GKS molecular profiles when using
+        a custom backend, such as a downstream Python API implementation. The
+        configured backend is shared by all subsequent molecular profile instances.
+
+        :param variation_normalizer: Data proxy to use for subsequent molecular
+            profile normalization.
+        """
+        cls._variation_normalizer = variation_normalizer
+
+    @classmethod
+    def _get_variation_normalizer(cls) -> VariationNormalizerDataProxy:
+        """Return the shared backend, lazily creating the default REST proxy."""
+        if cls._variation_normalizer is None:
+            cls._variation_normalizer = VariationNormalizerRESTDataProxy()
+        return cls._variation_normalizer
 
     def __init__(self, molecular_profile: MolecularProfile) -> None:
         """Initialize CivicGksMolecularProfile class
 
         :param molecular_profile: CIViC molecular profile record
+        :raises CivicGksRecordError: If molecular profile does not contain exactly one
+            variant, or if the variant associated is not a Gene Variant
         """
-        aliases, mappings = self.get_aliases_and_mappings(molecular_profile)
+        mp_id = molecular_profile.id
+        mp_name = molecular_profile.sanitized_name
+        variants = molecular_profile.variants
+
+        if not variants:
+            msg = f"Molecular profile contains no variants. mpid={mp_id}, name={mp_name!r}"
+            raise CivicGksRecordError(msg)
+
+        variant_count = len(variants)
+        if variant_count != 1:
+            msg = f"Only molecular profiles containing a single variant are supported. mpid={mp_id}, variant_count={variant_count}"
+            raise CivicGksRecordError(msg)
+
+        variant = molecular_profile.variants[0]
+        if not isinstance(variant, GeneVariant):
+            msg = f"Only GeneVariant records are supported. mpid={mp_id}, variant_type={type(variant).__name__!r}"
+            raise CivicGksRecordError(msg)
+
+        aliases, mappings = self._get_aliases_and_mappings(molecular_profile, variant)
+        expressions = self._get_expressions(variant)
+        extensions = self._get_extensions(molecular_profile, variant)
+
+        categorical_variant_context = self._get_categorical_variant_context(
+            molecular_profile, expressions
+        )
+        if categorical_variant_context:
+            constraints = categorical_variant_context.constraints
+            categorical_variation_type = (
+                categorical_variant_context.categorical_variation_type
+            )
+            constraint_variation = categorical_variant_context.constraint_variation
+
+            members = (
+                self._build_members(
+                    expressions,
+                    categorical_variant_context.member_syntaxes,
+                    constraint_variation,
+                )
+                or None
+            )
+        else:
+            constraints = None
+            members = None
+            categorical_variation_type = CategoricalVariationType.UNDEFINED
+
+        extensions.append(
+            Extension(
+                name="categoricalVariationType",
+                value=categorical_variation_type,
+            )
+        )
 
         super().__init__(
             id=f"civic.mpid:{molecular_profile.id}",
             name=molecular_profile.name,
             description=molecular_profile.description,
             aliases=aliases or None,
-            extensions=self.get_extensions(molecular_profile),
+            extensions=extensions,
             mappings=mappings or None,
+            constraints=constraints,
+            members=members,
         )
 
     @staticmethod
-    def get_aliases_and_mappings(
-        molecular_profile: MolecularProfile,
+    def _get_aliases_and_mappings(
+        molecular_profile: MolecularProfile, variant: GeneVariant
     ) -> tuple[list[str], list[ConceptMapping]]:
         """Get aliases and mappings for a molecular profile
 
         :param molecular_profile: CIViC molecular profile record
+        :param variant: Variant associated to molecular profile
         :return: A tuple containing aliases and dbSNP mappings for a molecular profile.
         """
 
-        def _get_variant_concept_mapping(variant: GeneVariant) -> ConceptMapping:
-            """Get concept mapping for variant
+        def get_variant_concept_mapping(variant: GeneVariant) -> ConceptMapping:
+            """Build the CIViC concept mapping for a gene variant.
 
-            :param variant: CIViC variant record
-            :return: Concept mapping for CIViC variant record, containing variant
-                subtype and variant types.
+            :param variant: CIViC gene variant record.
+            :return: Concept mapping for the gene variant.
             """
             extensions = [Extension(name="subtype", value=variant.subtype)]
-
             variant_types = [
                 ConceptMapping(
                     coding=Coding(
-                        id=f"civic.variant_type:{vt.id}",
-                        code=vt.so_id,
-                        name=vt.name,
-                        system=f"{vt.url.rsplit('/', 1)[0]}/",
+                        id=f"civic.variant_type:{variant_type.id}",
+                        code=variant_type.so_id,
+                        name=variant_type.name,
+                        system=f"{variant_type.url.rsplit('/', 1)[0]}/",
                     ),
                     relation=Relation.EXACT_MATCH,
                 )
-                for vt in variant.variant_types
-                if vt.url is not None
+                for variant_type in variant.variant_types
+                if variant_type.url is not None
             ]
-
             if variant_types:
-                extensions.append(Extension(name="variant_types", value=variant_types))
+                extensions.append(Extension(name="variantTypes", value=variant_types))
 
             return ConceptMapping(
                 coding=Coding(
@@ -334,8 +505,6 @@ class CivicGksMolecularProfile(CategoricalVariant):
             )
 
         aliases = []
-        variant: GeneVariant = molecular_profile.variants[0]
-        variant_concept_mapping = _get_variant_concept_mapping(variant)
         mappings = [
             ConceptMapping(
                 coding=Coding(
@@ -345,7 +514,7 @@ class CivicGksMolecularProfile(CategoricalVariant):
                 ),
                 relation=Relation.EXACT_MATCH,
             ),
-            variant_concept_mapping,
+            get_variant_concept_mapping(variant),
         ]
 
         allele_registry_id = variant.allele_registry_id
@@ -353,6 +522,7 @@ class CivicGksMolecularProfile(CategoricalVariant):
             mappings.append(
                 ConceptMapping(
                     coding=Coding(
+                        id=f"clingen.allele:{allele_registry_id}",  # bioregistry
                         system="https://reg.clinicalgenome.org/redmine/projects/registry/genboree_registry/by_canonicalid?canonicalid=",
                         code=allele_registry_id,
                     ),
@@ -365,6 +535,7 @@ class CivicGksMolecularProfile(CategoricalVariant):
             mappings.extend(
                 ConceptMapping(
                     coding=Coding(
+                        id=f"clinvar:{clinvar_id}",  # identifiers.org + bioregistry
                         system="https://www.ncbi.nlm.nih.gov/clinvar/variation/",
                         code=clinvar_id,
                     ),
@@ -376,11 +547,12 @@ class CivicGksMolecularProfile(CategoricalVariant):
 
         for a in molecular_profile.aliases:
             if _SNP_RE.match(a):
-                a = a.lower()
+                dbsnp_id = a.lower()
                 mappings.append(
                     ConceptMapping(
                         coding=Coding(
-                            code=a,
+                            id=f"dbsnp:{dbsnp_id}",  # identifiers.org + bioregistry
+                            code=dbsnp_id,
                             system="https://www.ncbi.nlm.nih.gov/snp/",
                         ),
                         relation=Relation.RELATED_MATCH,
@@ -392,20 +564,25 @@ class CivicGksMolecularProfile(CategoricalVariant):
         return aliases, mappings
 
     @staticmethod
-    def get_extensions(molecular_profile: MolecularProfile) -> list[Extension]:
-        """Get extensions for CIViC molecular profile
+    def _get_expressions(variant: GeneVariant) -> list[Expression]:
+        """Get expressions for a variant
 
-        :param molecular_profile: CIViC molecular profile record
-        :return: List of extensions containing molecular profile score, expressions,
-            and representative for a CIViC molecular profile record.
+        :param variant: Variant associated to molecular profile
+        :return: List of GKS expressions
         """
 
-        def _get_syntax(expr: str) -> Syntax | None:
+        def get_syntax(expr: str | None) -> Syntax | None:
             """Get syntax for an expression
 
             :param expr: HGVS expression
             :return: Syntax for HGVS expression, if p/c/g expression. Otherwise, None
             """
+            if not expr:
+                return
+
+            if expr == "N/A":
+                return
+
             if "p." in expr:
                 return Syntax.HGVS_P
 
@@ -417,43 +594,48 @@ class CivicGksMolecularProfile(CategoricalVariant):
 
             return
 
-        extensions = [
-            Extension(
-                name="CIViC Molecular Profile Score",
-                value=molecular_profile.molecular_profile_score,
-            )
-        ]
-
-        expressions: list[Expression] = []
-        variant: GeneVariant = molecular_profile.variants[0]
-        for hgvs_expr in [
-            *(variant.hgvs_expressions or []),
-            variant.mane_select_transcript,
-        ]:
-            if not hgvs_expr or hgvs_expr == "N/A":
-                continue
-
-            syntax = _get_syntax(hgvs_expr)
+        expressions_by_value: dict[str, Expression] = {}
+        for expr, is_mane in [
+            (item, False) for item in (variant.hgvs_expressions or [])
+        ] + [(variant.mane_select_transcript, True)]:
+            syntax = get_syntax(expr)
             if not syntax:
                 continue
 
-            expression_extensions = []
-            if hgvs_expr == variant.mane_select_transcript:
-                expression_extensions.append(
-                    Extension(name="is_mane_select", value=True)
-                )
-
-            expression = Expression(
-                syntax=syntax,
-                value=hgvs_expr,
-                extensions=expression_extensions or None,
+            extensions = (
+                [Extension(name="isManeSelect", value=True)] if is_mane else None
+            )
+            expressions_by_value[expr] = Expression(
+                syntax=syntax, value=expr, extensions=extensions
             )
 
-            if expression not in expressions:
-                expressions.append(expression)
+        return list(expressions_by_value.values())
 
-        if expressions:
-            extensions.append(Extension(name="expressions", value=expressions))
+    @staticmethod
+    def _get_extensions(
+        molecular_profile: MolecularProfile,
+        variant: GeneVariant,
+    ) -> list[Extension]:
+        """Get extensions for CIViC molecular profile
+
+        :param molecular_profile: CIViC molecular profile record
+        :param variant: Variant associated to molecular profile
+        :return: List of extensions containing molecular profile score,
+            HGVS descriptions, MANE Select transcript, and representative coordinate for a
+            CIViC molecular profile record.
+        """
+        extensions = []
+
+        for ext_name, ext_value in [
+            (
+                "molecularProfileScore",
+                molecular_profile.molecular_profile_score,
+            ),
+            ("hgvsDescriptions", variant.hgvs_expressions),
+            ("maneSelectTranscript", variant.mane_select_transcript),
+        ]:
+            if ext_value is not None:
+                extensions.append(Extension(name=ext_name, value=ext_value))
 
         if isinstance(variant.coordinates, Coordinate):
             coords = variant.coordinates
@@ -472,12 +654,200 @@ class CivicGksMolecularProfile(CategoricalVariant):
             if all(v is not None for v in ext_value.values()):
                 extensions.append(
                     Extension(
-                        name="CIViC representative coordinate",
+                        name="representativeVariantCoordinates",
                         value=ext_value,
                     )
                 )
 
         return extensions
+
+    @classmethod
+    def _build_members(
+        cls,
+        expressions: list[Expression],
+        member_syntaxes: list[Syntax],
+        constraint_variation: Variation | None,
+    ) -> list[Variation]:
+        """Build unique members from list of expressions.
+
+        If multiple expressions normalize to the same VRS variation, they're
+        merged into a single VRS variation. All expressions are retained and
+        the lexicographically greatest expression is used as the name.
+
+        The VRS variation used in a constraint is also included in the members.
+
+        :param expressions: List of expressions for the gene variant
+        :param member_syntaxes: Syntaxes that members will have
+        :param constraint_variation: VRS variation used in a constraint.
+        :return: Unique VRS members.
+        """
+        members_by_id = {}
+
+        for expression in expressions:
+            if expression.syntax not in member_syntaxes:
+                continue
+
+            hgvs_expr = expression.value
+            normalized_variation = cls._get_variation_normalizer().normalize(hgvs_expr)
+
+            if not normalized_variation:
+                continue
+
+            vrs_variation = normalized_variation.model_copy(deep=True)
+            variation_id = vrs_variation.id
+
+            if variation_id in members_by_id:
+                variation = members_by_id[variation_id]
+                variation.root.expressions.append(expression)
+                variation.root.name = max(variation.root.name, hgvs_expr)
+            else:
+                vrs_variation.name = hgvs_expr
+                vrs_variation.expressions = [expression]
+                members_by_id[variation_id] = Variation(root=vrs_variation)
+
+        members = list(members_by_id.values())
+        if constraint_variation:
+            members.append(constraint_variation)
+
+        return members
+
+    def _get_categorical_variant_context(
+        self,
+        molecular_profile: MolecularProfile,
+        expressions: list[Expression],
+    ) -> CategoricalVariantContext | None:
+        """Build the context needed for a categorical variant.
+
+        :param molecular_profile: CIViC molecular profile record
+        :param expressions: List of expressions for the gene variant
+        :return: Categorical variant context, or ``None`` when the molecular profile
+            cannot be normalized.
+        :raises CivicGksRecordError: If a gene-level mutation has no gene mapping or
+            the VICC Variation Normalizer returns an unsupported variation type.
+        """
+        parsed_name = molecular_profile.parsed_name
+        if self._is_gene_level_mutation(parsed_name):
+            return self._get_feature_context(parsed_name[0])
+
+        normalized_variation = (
+            type(self)
+            ._get_variation_normalizer()
+            .normalize_molecular_profile(molecular_profile)
+        )
+        if not normalized_variation:
+            _logger.warning(
+                "Unable to normalize molecular profile to VRS variation. mpid=%s, name='%s'",
+                molecular_profile.id,
+                molecular_profile.name,
+            )
+            return None
+
+        vrs_variation = normalized_variation.model_copy(deep=True)
+
+        if isinstance(vrs_variation, Allele):
+            return self._get_allele_context(vrs_variation, expressions)
+
+        if isinstance(vrs_variation, CopyNumberChange):
+            return self._get_copy_number_change_context(vrs_variation)
+
+        msg = f"Unsupported VRS variation type returned by Variation Normalizer. mpid={molecular_profile.id}, type={type(vrs_variation).__name__!r}"
+        raise CivicGksRecordError(msg)
+
+    @staticmethod
+    def _is_gene_level_mutation(parsed_name: list) -> bool:
+        """Determine whether a parsed molecular profile is a gene-level mutation.
+
+        :param parsed_name: Parsed molecular profile name components.
+        :return: ``True`` if the profile represents a gene-level mutation.
+        """
+        return (
+            len(parsed_name) == 2
+            and isinstance(parsed_name[0], Gene)
+            and parsed_name[1].name.lower() == "mutation"
+        )
+
+    @staticmethod
+    def _get_feature_context(gene: Gene) -> CategoricalVariantContext:
+        """Build Cat-VRS context for a gene-level mutation.
+
+        :param gene: Gene associated with the molecular profile.
+        :return: Categorical variant context containing a feature constraint.
+        :raises CivicGksRecordError: If the gene has no concept mapping.
+        """
+        mappings = CivicGksGene.get_mappings(gene)
+        if not mappings:
+            msg = f"Unable to retrieve mappings for gene {gene.id}"
+            raise CivicGksRecordError(msg)
+
+        feature_context = FeatureContextConstraint(
+            featureContext=MappableConcept(primaryCoding=mappings[0].coding)
+        )
+        return CategoricalVariantContext(
+            constraints=[Constraint(root=feature_context)],
+            member_syntaxes=[Syntax.HGVS_P, Syntax.HGVS_C, Syntax.HGVS_G],
+            categorical_variation_type=CategoricalVariationType.FEATURE_CONTEXT,
+            constraint_variation=None,
+        )
+
+    @staticmethod
+    def _get_allele_context(
+        allele: Allele, expressions: list[Expression]
+    ) -> CategoricalVariantContext:
+        """Build Cat-VRS context for a normalized allele.
+
+        :param allele: Normalized VRS allele.
+        :param expressions: HGVS expressions associated with the allele.
+        :return: Categorical variant context containing a defining allele constraint.
+        """
+        protein_expressions = [
+            expression
+            for expression in expressions
+            if expression.syntax == Syntax.HGVS_P
+        ]
+        allele.expressions = protein_expressions or None
+        constraint = DefiningAlleleConstraint(
+            allele=allele,
+            relations=[LIFTOVER_TO_RELATION, TRANSLATION_OF_RELATION],
+        )
+        return CategoricalVariantContext(
+            constraints=[Constraint(root=constraint)],
+            member_syntaxes=[Syntax.HGVS_C, Syntax.HGVS_G],
+            categorical_variation_type=CategoricalVariationType.PROTEIN_SEQUENCE_CONSEQUENCE,
+            constraint_variation=Variation(root=allele),
+        )
+
+    @staticmethod
+    def _get_copy_number_change_context(
+        copy_number_change: CopyNumberChange,
+    ) -> CategoricalVariantContext:
+        """Build Cat-VRS context for a normalized copy-number change.
+
+        :param copy_number_change: Normalized VRS copy-number change.
+        :return: Categorical variant context containing copy and location constraints.
+        """
+        constraints = [
+            Constraint(
+                root=CopyChangeConstraint(copyChange=copy_number_change.copyChange)
+            ),
+            Constraint(
+                root=DefiningLocationConstraint(
+                    location=copy_number_change.location,
+                    matchCharacteristic=MappableConcept(
+                        primaryCoding=Coding(
+                            code=code("is_within"),
+                            system="ga4gh-gks-term:location-match",
+                        )
+                    ),
+                    relations=[LIFTOVER_TO_RELATION],
+                )
+            ),
+        ]
+        return CategoricalVariantContext(
+            constraints=constraints,
+            member_syntaxes=[Syntax.HGVS_P, Syntax.HGVS_C, Syntax.HGVS_G],
+            categorical_variation_type=CategoricalVariationType.CATEGORICAL_CNV,
+            constraint_variation=Variation(root=copy_number_change),
+        )
 
 
 class CivicGksDisease(MappableConcept):
@@ -681,7 +1051,11 @@ class _CivicGksEvidenceAssertionMixin:
     def get_predicate(
         record: Evidence | Assertion,
     ) -> (
-        PrognosticPredicate | DiagnosticPredicate | TherapeuticResponsePredicate | None
+        PrognosticPredicate
+        | DiagnosticPredicate
+        | TherapeuticResponsePredicate
+        | str
+        | None
     ):
         """Get GKS predicate
 
@@ -757,10 +1131,14 @@ class _CivicGksEvidenceAssertionMixin:
             "alleleOriginQualifier": self.get_allele_origin_qualifier(record),
             "predicate": self.get_predicate(record)
             if not is_clinical_significance_prop
-            else VariantClinicalSignificanceProposition.model_fields["predicate"].default,
+            else VariantClinicalSignificanceProposition.model_fields[
+                "predicate"
+            ].default,
         }
 
-        if (
+        if record_type == CivicEvidenceAssertionType.ONCOGENIC:
+            condition_key = "objectTumorType"
+        elif (
             is_clinical_significance_prop
             or record_type != CivicEvidenceAssertionType.PREDICTIVE
         ):
@@ -793,7 +1171,8 @@ class _CivicGksEvidenceAssertionMixin:
         return params
 
     def get_target_proposition(
-        self, record: Evidence | Assertion
+        self,
+        record: Evidence | Assertion,
     ) -> (
         VariantTherapeuticResponseProposition
         | VariantDiagnosticProposition
@@ -892,7 +1271,10 @@ class CivicGksEvidence(Statement, _CivicGksEvidenceAssertionMixin):
     :param evidence_item: CIViC evidence item
     """
 
-    def __init__(self, evidence_item: Evidence) -> None:
+    def __init__(
+        self,
+        evidence_item: Evidence,
+    ) -> None:
         """Initialize CivicGksEvidence class
 
         :param evidence_item: CIViC evidence item
@@ -931,7 +1313,7 @@ class _CivicGksAssertionMixin:
         :param approval: Approval for assertion
         :return: List of contributions, with one item containing when the approval was
             last reviewed an organization.
-            Will include an extension, `is_approved_vcep`.
+            Will include an ``isApprovedVcep`` extension.
         """
         organization: Organization = approval.organization
         return [
@@ -944,7 +1326,7 @@ class _CivicGksAssertionMixin:
                     description=organization.description,
                     extensions=[
                         Extension(
-                            name="is_approved_vcep", value=organization.is_approved_vcep
+                            name="isApprovedVcep", value=organization.is_approved_vcep
                         )
                     ],
                 ),
@@ -952,8 +1334,25 @@ class _CivicGksAssertionMixin:
         ]
 
     @staticmethod
-    def get_reported_in(assertion: Assertion) -> list[iriReference | Document]:
+    def get_extensions(approval: Approval | None) -> list[Extension]:
+        """Get extensions for an assertion
+
+        :param approval: Approval for assertion, if exists
+        :return: List of extensions for an assertion. This will contain a
+            single record, `clinvar_accession` if one exists
+        """
+        extensions = []
+        if approval and approval.clinvar_accession:
+            extensions.append(
+                Extension(name="clinvarAccession", value=approval.clinvar_accession)
+            )
+        return extensions
+
+    @staticmethod
+    def get_reported_in(assertion: Assertion) -> list[iriReference]:
         """Get reported in information for an assertion
+
+        If multiple evidence items link to same source, will merge the source.
 
         :param assertion: CIViC assertion record
         :return: List of CIViC links to records which the assertion is reported in
@@ -961,12 +1360,23 @@ class _CivicGksAssertionMixin:
         reported_in: list[iriReference | Document] = [
             iriReference(f"{LINKS_URL}/assertion/{assertion.id}")
         ]
+        civic_gks_sources = {}
         for evidence_item in assertion.evidence_items or []:
-            civic_gks_source = CivicGksSource(
-                evidence_item.source,
-                urls=[f"{LINKS_URL}/evidence/{evidence_item.id}"],
-            )
-            reported_in.append(Document.model_validate(civic_gks_source))
+            source = evidence_item.source
+            source_id = source.id
+            evidence_item_url = f"{LINKS_URL}/evidence/{evidence_item.id}"
+
+            if source_id in civic_gks_sources:
+                civic_gks_sources[source_id].urls.append(evidence_item_url)
+            else:
+                civic_gks_sources[source_id] = Document.model_validate(
+                    CivicGksSource(
+                        source,
+                        urls=[evidence_item_url],
+                    )
+                )
+        reported_in.extend(list(civic_gks_sources.values()))
+
         return reported_in
 
 
@@ -992,9 +1402,8 @@ class CivicGksClinSigAssertion(
 
         :param assertion: CIViC assertion record
         :param approval: CIViC approval for the assertion, defaults to None
-        :raises CivicGksRecordError: If CIViC assertion type is not one of
-            ``CLINICAL_SIGNIFICANCE_ASSERTION_TYPES`` or if assertion is not
-            able to be represented as GKS object
+        :raises CivicGksRecordError: If CIViC assertion is not able to be represented as
+            GKS object
         """
         if assertion.assertion_type not in CLINICAL_SIGNIFICANCE_ASSERTION_TYPES:
             err_msg = (
@@ -1010,13 +1419,6 @@ class CivicGksClinSigAssertion(
             assertion.amp_level
         )
         contributions = self.get_contributions(approval) if approval else None
-
-        extensions = []
-        if approval and approval.clinvar_accession:
-            extensions.append(
-                Extension(name="clinvar_accession", value=approval.clinvar_accession)
-            )
-
         super().__init__(
             id=f"civic.aid:{assertion.id}",
             contributions=contributions,
@@ -1028,7 +1430,7 @@ class CivicGksClinSigAssertion(
             strength=strength,
             hasEvidenceLines=self.get_evidence_lines(assertion, level),
             reportedIn=self.get_reported_in(assertion),
-            extensions=extensions or None,
+            extensions=self.get_extensions(approval) or None,
         )
 
     def get_classification_strength_level(
@@ -1069,7 +1471,9 @@ class CivicGksClinSigAssertion(
         return classification, strength, level
 
     def get_evidence_lines(
-        self, assertion: Assertion, level: AmpAscoCapEvidenceLineStrength
+        self,
+        assertion: Assertion,
+        level: AmpAscoCapEvidenceLineStrength,
     ) -> (
         list[DiagnosticEvidenceLine]
         | list[PrognosticEvidenceLine]
@@ -1082,13 +1486,9 @@ class CivicGksClinSigAssertion(
         :param assertion: CIViC assertion
         :param level: The CIViC Assertion's AMP/ASCO/CAP category level
         :return: List of CIViC evidence lines
-        :raise NotImplementedError: If evidence line type not supported
+        :raises NotImplementedError: If the evidence line type is not supported.
         """
-        direction = (
-            Direction.SUPPORTS
-            if assertion.assertion_direction == "SUPPORTS"
-            else Direction.DISPUTES
-        )
+        direction = self.get_direction(assertion.assertion_direction)
 
         evidence_items: list[CivicGksEvidence] = []
         for evidence_item in assertion.evidence_items:
@@ -1137,16 +1537,136 @@ class CivicGksClinSigAssertion(
         :return: GKS proposition
         """
         params = self._get_proposition_params(
-            assertion, assertion.assertion_type, is_clinical_significance_prop=True
+            assertion,
+            assertion.assertion_type,
+            is_clinical_significance_prop=True,
         )
         return VariantClinicalSignificanceProposition(**params)
+
+
+class CivicGksOncogenicAssertion(
+    VariantOncogenicityStatement,
+    _CivicGksAssertionMixin,
+    _CivicGksEvidenceAssertionMixin,
+):
+    """Class for CIViC oncogenic assertion record represented as GKS"""
+
+    def __init__(
+        self,
+        assertion: Assertion,
+        approval: Approval | None = None,
+    ) -> None:
+        """Initialize CivicGksOncogenicAssertion class
+
+        :param assertion: CIViC assertion record
+        :param approval: CIViC approval for the assertion, defaults to None
+        :raises CivicGksRecordError: If CIViC assertion is not able to be represented as
+            GKS object
+        """
+        if assertion.assertion_type not in ONCOGENIC_ASSERTION_TYPES:
+            err_msg = f"Assertion type must be one of {ONCOGENIC_ASSERTION_TYPES}"
+            raise CivicGksRecordError(err_msg)
+
+        if not assertion.is_valid_for_gks_json(emit_warnings=True):
+            err_msg = "Assertion is not valid for GKS."
+            raise CivicGksRecordError(err_msg)
+
+        contributions = self.get_contributions(approval) if approval else None
+        proposition = self.get_proposition(assertion)
+        classification, strength = self.get_classification_strength(
+            assertion.significance
+        )
+
+        super().__init__(
+            id=f"civic.aid:{assertion.id}",
+            contributions=contributions,
+            description=assertion.description,
+            specifiedBy=CCV_METHOD,
+            proposition=proposition,
+            direction=self.get_direction(assertion.assertion_direction),
+            classification=classification,
+            strength=strength,
+            hasEvidenceLines=self.get_evidence_lines(assertion),
+            reportedIn=self.get_reported_in(assertion),
+        )
+
+    def get_classification_strength(
+        self, significance
+    ) -> tuple[MappableConcept, MappableConcept | None]:
+        """Get classification and strength
+
+        :param significance: Assertion's significance
+        :return: Classification and strength, if found
+        """
+        _strength = None
+
+        classification = MappableConcept(
+            primaryCoding=Coding(
+                code=code(CcvClassification[significance]), system=System.CCV
+            )
+        )
+
+        if significance in {
+            CivicSignificance.LIKELY_BENIGN,
+            CivicSignificance.LIKELY_ONCOGENIC,
+        }:
+            _strength = StrengthCode.LIKELY
+        elif significance in {CivicSignificance.BENIGN, CivicSignificance.ONCOGENIC}:
+            _strength = StrengthCode.DEFINITIVE
+
+        if _strength:
+            strength = MappableConcept(
+                primaryCoding=Coding(code=code(_strength.value), system=System.CCV)
+            )
+        else:
+            strength = None
+
+        return classification, strength
+
+    def get_evidence_lines(
+        self,
+        assertion: Assertion,
+    ) -> list[VariantOncogenicityEvidenceLine]:
+        """Get evidence lines for a CIViC assertion
+
+        :param assertion: CIViC assertion
+        :return: List of CIViC evidence lines
+        """
+        direction = self.get_direction(assertion.assertion_direction)
+
+        evidence_lines = []
+        for clingen_code in assertion.clingen_codes or []:
+            evidence_attrs = derive_onco_evidence_attributes(
+                VariantOncogenicityEvidenceLine.Criterion(clingen_code.code)
+            )
+            evidence_lines.append(
+                VariantOncogenicityEvidenceLine(
+                    directionOfEvidenceProvided=direction,
+                    **evidence_attrs.model_dump(),
+                )
+            )
+
+        return evidence_lines
+
+    def get_proposition(self, assertion: Assertion) -> VariantOncogenicityProposition:
+        """Get GKS proposition
+
+        :param assertion: CIViC assertion record
+        :return: GKS proposition
+        """
+        params = self._get_proposition_params(
+            assertion,
+            assertion.assertion_type,
+            is_clinical_significance_prop=False,
+        )
+        return VariantOncogenicityProposition(**params)
 
 
 def create_gks_record_from_assertion(
     assertion: Assertion,
     approval: Approval | None = None,
     submission_type_filter: ClinVarSubmissionType | None = None,
-) -> CivicGksClinSigAssertion:
+) -> CivicGksClinSigAssertion | CivicGksOncogenicAssertion:
     """Create GKS Record from CIViC Assertion
 
     :param assertion: CIViC assertion record
@@ -1155,7 +1675,7 @@ def create_gks_record_from_assertion(
         restrict which assertion types may be translated
     :raises NotImplementedError: If GKS Record translation is not yet supported.
         Currently, only the following assertion types are supported: DIAGNOSTIC,
-        PREDICTIVE, and PROGNOSTIC.
+        PREDICTIVE, PROGNOSTIC, and ONCOGENIC.
         Or if the assertion type is excluded by the provided ClinVar submission type
             filter.
     :return: GKS Assertion Record object
@@ -1172,6 +1692,9 @@ def create_gks_record_from_assertion(
 
     if assertion_type in CLINICAL_SIGNIFICANCE_ASSERTION_TYPES:
         return CivicGksClinSigAssertion(assertion, approval=approval)
+
+    if assertion_type in ONCOGENIC_ASSERTION_TYPES:
+        return CivicGksOncogenicAssertion(assertion, approval=approval)
 
     err_msg = f"Assertion type {assertion_type} is not currently supported"
     raise NotImplementedError(err_msg)

@@ -427,9 +427,9 @@ class TestMolecularProfiles(object):
 
     def test_properties(self):
         mp = civic.get_molecular_profile_by_id(4432)
-        assert len(mp.evidence_sources) == 11
+        assert len(mp.evidence_sources) == 12
         assert mp.summary == mp.description
-        assert len(mp.evidence_items) == 12
+        assert len(mp.evidence_items) == 13
         assert len(mp.assertions) == 0
         assert len(mp.variants) == 2
         assert len(mp.sources) == 0
@@ -811,9 +811,12 @@ class TestSource(object):
         assert s.source_type == "ASH"
 
     def test_get_asco_source_by_id(self):
-        s = civic.get_asco_source_by_id("144555")
-        assert s.citation_id == "144555"
-        assert s.asco_abstract_id == 5005
+        doi = "10.1200/JCO.2017.35.15_suppl.5005"
+
+        s = civic.get_asco_source_by_id(doi)
+
+        assert s.citation_id == doi
+        assert s.asco_abstract_id == "5005"
         assert s.source_type == "ASCO"
 
 
@@ -1203,12 +1206,15 @@ def test_is_valid_for_gks_warnings_assertion(caplog):
     assert not not_accepted.is_valid_for_gks_json(emit_warnings=True)
     assert "Assertion 117 does not have 'accepted' status. Skipping" in caplog.text
 
-    oncogenic_fusion = civic.get_assertion_by_id(101)
-    assert not oncogenic_fusion.is_valid_for_gks_json(emit_warnings=True)
+    predisposing_assertion = civic.get_assertion_by_id(17)
+    assert not predisposing_assertion.is_valid_for_gks_json(emit_warnings=True)
     assert (
-        "Assertion 101 type is not one of: 'DIAGNOSTIC', 'PREDICTIVE', or 'PROGNOSTIC'. Skipping"
+        "Assertion 17 type is not one of: 'DIAGNOSTIC', 'PREDICTIVE', 'PROGNOSTIC', or 'ONCOGENIC'. Skipping"
         in caplog.text
     )
+
+    oncogenic_fusion = civic.get_assertion_by_id(101)
+    assert not oncogenic_fusion.is_valid_for_gks_json(emit_warnings=True)
     assert "Assertion 101 variant is not a ``GeneVariant``. Skipping" in caplog.text
 
     complex_mp = civic.get_assertion_by_id(88)
@@ -1220,10 +1226,6 @@ def test_is_valid_for_gks_warnings_evidence(caplog):
     """Test that is_valid_for_gks_json works correctly for evidence items"""
     not_accepted_oncogenic_fusion = civic.get_evidence_by_id(6936)
     assert not not_accepted_oncogenic_fusion.is_valid_for_gks_json(emit_warnings=True)
-    assert (
-        "Evidence 6936 type is not one of: 'DIAGNOSTIC', 'PREDICTIVE', or 'PROGNOSTIC'. Skipping"
-        in caplog.text
-    )
     assert "Evidence 6936 variant is not a ``GeneVariant``. Skipping" in caplog.text
     assert "Evidence 6936 does not have 'accepted' status. Skipping" in caplog.text
 

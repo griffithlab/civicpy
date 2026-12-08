@@ -1,37 +1,38 @@
 import re
 from copy import deepcopy
-from unittest.mock import PropertyMock, patch
+from unittest.mock import Mock, PropertyMock, patch
 
-from ga4gh.core.models import iriReference
 import pytest
 from deepdiff import DeepDiff
+from ga4gh.cat_vrs.models import CategoricalVariant
+from ga4gh.core.models import Extension, iriReference
 from ga4gh.va_spec.aac_2017 import (
     VariantClinicalSignificanceStatement,
 )
 from ga4gh.va_spec.base import Condition, ConditionSet, Statement, TherapyGroup
+from ga4gh.va_spec.ccv_2022 import VariantOncogenicityStatement
+from ga4gh.vrs.models import Allele, CopyNumberCount, Expression, Syntax
 
 from civicpy import civic
 from civicpy.exports.civic_gks_record import (
     CivicGksClinSigAssertion,
     CivicGksEvidence,
+    CivicGksGene,
     CivicGksMolecularProfile,
+    CivicGksOncogenicAssertion,
     CivicGksRecordError,
     CivicGksTherapyGroup,
     ClinVarSubmissionType,
     create_gks_record_from_assertion,
 )
 from civicpy.exports.civic_vcf_record import CivicVcfRecord
+from civicpy.exports.variation_normalizer import VariationNormalizerDataProxy
 
 
 # snv
 @pytest.fixture(scope="module")
 def v600e():
     return civic.get_variant_by_id(12)
-
-
-@pytest.fixture(scope="module")
-def v600e_mp():
-    return civic.get_molecular_profile_by_id(12)
 
 
 # simple insertion
@@ -128,7 +129,7 @@ def gks_contributions():
                 "type": "Agent",
                 "name": "CIViC",
                 "description": "The CIViC Organization (formerly “The McDonnell Genome Institute” CIViC organization) comprises the founders, developers, editors, curators, and administrators who build and maintain the knowledgebase, based at Washington University in St. Louis. This group is dedicated to ensuring that high-quality cancer variant interpretations are broadly accessible for precision oncology. One of their main roles is evaluating and synthesizing crowdsourced community contributions into formal clinical Assertions. Once these Assertions meet the strict criteria of the CIViC standard operating procedure, core approval members approve them for 1-star submission to the ClinVar CIViC organization.",
-                "extensions": [{"name": "is_approved_vcep", "value": False}],
+                "extensions": [{"name": "isApprovedVcep", "value": False}],
             },
             "activityType": "approval.last_reviewed",
             "date": "2026-04-24",
@@ -168,10 +169,52 @@ def gks_mpid33():
         "type": "CategoricalVariant",
         "description": "EGFR L858R has long been recognized as a functionally significant mutation in cancer, and is one of the most prevalent single mutations in lung cancer. Best described in non-small cell lung cancer (NSCLC), the mutation seems to confer sensitivity to first and second generation TKI's like gefitinib and neratinib. NSCLC patients with this mutation treated with TKI's show increased overall and progression-free survival, as compared to chemotherapy alone. Third generation TKI's are currently in clinical trials that specifically focus on mutant forms of EGFR, a few of which have shown efficacy in treating patients that failed to respond to earlier generation TKI therapies.",
         "name": "EGFR L858R",
+        "constraints": [
+            {
+                "type": "DefiningAlleleConstraint",
+                "allele": {
+                    "id": "ga4gh:VA.S41CcMJT2bcd8R4-qXZWH1PoHWNtG2PZ",
+                    "type": "Allele",
+                    "name": "EGFR L858R",
+                    "digest": "S41CcMJT2bcd8R4-qXZWH1PoHWNtG2PZ",
+                    "location": {
+                        "id": "ga4gh:SL.v0_edynH98OIu-0QPVT5anCSOriAFSDQ",
+                        "type": "SequenceLocation",
+                        "digest": "v0_edynH98OIu-0QPVT5anCSOriAFSDQ",
+                        "sequenceReference": {
+                            "type": "SequenceReference",
+                            "refgetAccession": "SQ.vyo55F6mA6n2LgN4cagcdRzOuh38V4mE",
+                        },
+                        "start": 857,
+                        "end": 858,
+                        "sequence": "L",
+                    },
+                    "state": {"type": "LiteralSequenceExpression", "sequence": "R"},
+                    "expressions": [
+                        {"syntax": "hgvs.p", "value": "NP_005219.2:p.Leu858Arg"}
+                    ],
+                },
+                "relations": [
+                    {
+                        "primaryCoding": {
+                            "system": "ga4gh-gks-term:allele-relation",
+                            "code": "liftover_to",
+                        }
+                    },
+                    {
+                        "primaryCoding": {
+                            "system": "http://www.sequenceontology.org",
+                            "code": "translation_of",
+                        }
+                    },
+                ],
+            }
+        ],
         "aliases": ["LEU858ARG", "L813R", "LEU813ARG"],
         "mappings": [
             {
                 "coding": {
+                    "id": "clingen.allele:CA126713",
                     "code": "CA126713",
                     "system": "https://reg.clinicalgenome.org/redmine/projects/registry/genboree_registry/by_canonicalid?canonicalid=",
                 },
@@ -179,6 +222,7 @@ def gks_mpid33():
             },
             {
                 "coding": {
+                    "id": "clinvar:16609",
                     "code": "16609",
                     "system": "https://www.ncbi.nlm.nih.gov/clinvar/variation/",
                 },
@@ -186,6 +230,7 @@ def gks_mpid33():
             },
             {
                 "coding": {
+                    "id": "clinvar:376282",
                     "code": "376282",
                     "system": "https://www.ncbi.nlm.nih.gov/clinvar/variation/",
                 },
@@ -193,6 +238,7 @@ def gks_mpid33():
             },
             {
                 "coding": {
+                    "id": "clinvar:376280",
                     "code": "376280",
                     "system": "https://www.ncbi.nlm.nih.gov/clinvar/variation/",
                 },
@@ -200,6 +246,7 @@ def gks_mpid33():
             },
             {
                 "coding": {
+                    "id": "dbsnp:rs121434568",
                     "code": "rs121434568",
                     "system": "https://www.ncbi.nlm.nih.gov/snp/",
                 },
@@ -222,7 +269,7 @@ def gks_mpid33():
                     "extensions": [
                         {"name": "subtype", "value": "gene_variant"},
                         {
-                            "name": "variant_types",
+                            "name": "variantTypes",
                             "value": [
                                 {
                                     "coding": {
@@ -242,7 +289,7 @@ def gks_mpid33():
         ],
         "extensions": [
             {
-                "name": "CIViC representative coordinate",
+                "name": "representativeVariantCoordinates",
                 "value": {
                     "chromosome": "7",
                     "start": 55259515,
@@ -256,25 +303,22 @@ def gks_mpid33():
                 },
             },
             {
-                "name": "CIViC Molecular Profile Score",
+                "name": "molecularProfileScore",
                 "value": 379.0,
             },
             {
-                "name": "expressions",
+                "name": "hgvsDescriptions",
                 "value": [
-                    {"syntax": "hgvs.c", "value": "ENST00000275493.2:c.2573T>G"},
-                    {"syntax": "hgvs.c", "value": "NM_005228.4:c.2573T>G"},
-                    {"syntax": "hgvs.g", "value": "NC_000007.13:g.55259515T>G"},
-                    {"syntax": "hgvs.g", "value": "NC_000007.14:g.55191822T>G"},
-                    {"syntax": "hgvs.p", "value": "NP_005219.2:p.Leu858Arg"},
-                    {"syntax": "hgvs.p", "value": "ENSP00000275493.2:p.Leu858Arg"},
-                    {
-                        "syntax": "hgvs.c",
-                        "value": "ENST00000275493.7:c.2573T>G",
-                        "extensions": [{"name": "is_mane_select", "value": True}],
-                    },
+                    "ENST00000275493.2:c.2573T>G",
+                    "NM_005228.4:c.2573T>G",
+                    "NC_000007.13:g.55259515T>G",
+                    "NC_000007.14:g.55191822T>G",
+                    "NP_005219.2:p.Leu858Arg",
+                    "ENSP00000275493.2:p.Leu858Arg",
                 ],
             },
+            {"name": "maneSelectTranscript", "value": "ENST00000275493.7:c.2573T>G"},
+            {"name": "categoricalVariationType", "value": "ProteinSequenceConsequence"},
         ],
     }
 
@@ -672,6 +716,536 @@ def gks_aid115_object_condition():
     }
 
 
+def _ccv_method(method_type: str) -> dict:
+    """Get CCV Method"""
+    return {
+        "name": "ClinGen/CGC/VICC Guidelines for Oncogenicity, 2022",
+        "reportedIn": {
+            "id": "pmid:35101336",
+            "name": "Horak et al., 2022, Genet Med.",
+            "title": "Standards for the classification of pathogenicity of somatic variants in cancer (oncogenicity): Joint recommendations of Clinical Genome Resource (ClinGen), Cancer Genomics Consortium (CGC), and Variant Interpretation for Cancer Consortium (VICC)",
+            "doi": "10.1016/j.gim.2022.01.001",
+            "pmid": "35101336",
+            "urls": [
+                "https://doi.org/10.1016/j.gim.2022.01.001",
+                "https://pubmed.ncbi.nlm.nih.gov/35101336/",
+            ],
+            "type": "Document",
+        },
+        "methodType": method_type,
+        "type": "Method",
+    }
+
+
+@pytest.fixture(scope="module")
+def gks_gid42():
+    """Create test fixture for CIViC GID42 GKS representation."""
+    return {
+        "id": "civic.gid:42",
+        "conceptType": "Gene",
+        "name": "RET",
+        "mappings": [
+            {
+                "coding": {
+                    "id": "ncbigene:5979",
+                    "code": "5979",
+                    "system": "https://www.ncbi.nlm.nih.gov/gene/",
+                },
+                "relation": "exactMatch",
+            },
+        ],
+        "extensions": [
+            {
+                "name": "description",
+                "value": "RET mutations and the RET fusion RET-PTC lead to activation of this tyrosine kinase receptor and are associated with thyroid cancers. RET point mutations are the most common mutations identified in medullary thyroid cancer (MTC) with germline and somatic mutations in RET associated with hereditary and sporadic forms, respectively. The most common somatic form mutation is M918T (exon 16) and a variety of other mutations effecting exons 10, 11 and 15 have been described. The prognostic significance of these mutations have been hotly debated in the field, however, data suggests that some RET mutation may confer drug resistance. Highly selective and well-tolerated RET inhibitors, selpercatinib (LOXO-292) and pralsetinib (BLU-667), have been FDA approved recently for the treatment of RET fusion-positive non-small-cell lung cancer, RET fusion-positive thyroid cancer and RET-mutant medullary thyroid cancer.",
+            },
+            {
+                "name": "aliases",
+                "value": [
+                    "CDHF12",
+                    "CDHR16",
+                    "HSCR1",
+                    "MEN2A",
+                    "MEN2B",
+                    "MTC1",
+                    "PTC",
+                    "RET",
+                    "RET-ELE1",
+                ],
+            },
+        ],
+    }
+
+
+@pytest.fixture(scope="module")
+def ret_m918t_vrs():
+    return {
+        "id": "ga4gh:VA.hEybNB_CeKflfFhT5AKOU5i1lgZPP-aS",
+        "type": "Allele",
+        "name": "RET M918T",
+        "digest": "hEybNB_CeKflfFhT5AKOU5i1lgZPP-aS",
+        "location": {
+            "id": "ga4gh:SL.oIeqSfOEuqO7KNOPt8YUIa9vo1f6yMao",
+            "type": "SequenceLocation",
+            "digest": "oIeqSfOEuqO7KNOPt8YUIa9vo1f6yMao",
+            "sequenceReference": {
+                "type": "SequenceReference",
+                "refgetAccession": "SQ.jMu9-ItXSycQsm4hyABeW_UfSNRXRVnl",
+            },
+            "start": 917,
+            "end": 918,
+            "sequence": "M",
+        },
+        "state": {"type": "LiteralSequenceExpression", "sequence": "T"},
+    }
+
+
+@pytest.fixture(scope="module")
+def civic_mpid113_cdna_vrs():
+    return {
+        "id": "ga4gh:VA.TZBjEPHhLRYxssQopcOQLWEBQrwzhH3T",
+        "type": "Allele",
+        "digest": "TZBjEPHhLRYxssQopcOQLWEBQrwzhH3T",
+        "location": {
+            "id": "ga4gh:SL.LD_QnJ8V1MR3stLat01acwyO4fWrUGco",
+            "type": "SequenceLocation",
+            "digest": "LD_QnJ8V1MR3stLat01acwyO4fWrUGco",
+            "sequenceReference": {
+                "type": "SequenceReference",
+                "refgetAccession": "SQ.jHlgYyFWJThVNL_o5UXEBwcQVNEPc62c",
+            },
+            "start": 2942,
+            "end": 2943,
+            "sequence": "T",
+        },
+        "state": {"type": "LiteralSequenceExpression", "sequence": "C"},
+    }
+
+
+@pytest.fixture(scope="module")
+def civic_mpid113_genomic_vrs():
+    return {
+        "id": "ga4gh:VA.ON-Q17mJBYx3unmQ8GiqllzEphxR-Fie",
+        "type": "Allele",
+        "digest": "ON-Q17mJBYx3unmQ8GiqllzEphxR-Fie",
+        "location": {
+            "id": "ga4gh:SL.wIzpygPWdaZBkoKcIg461KaERW7XfyZS",
+            "type": "SequenceLocation",
+            "digest": "wIzpygPWdaZBkoKcIg461KaERW7XfyZS",
+            "sequenceReference": {
+                "type": "SequenceReference",
+                "refgetAccession": "SQ.ss8r_wB0-b9r44TQTMmVTI92884QvBiB",
+            },
+            "start": 43121967,
+            "end": 43121968,
+            "sequence": "T",
+        },
+        "state": {"type": "LiteralSequenceExpression", "sequence": "C"},
+    }
+
+
+@pytest.fixture(scope="module")
+def civic_mpid113(ret_m918t_vrs, civic_mpid113_cdna_vrs, civic_mpid113_genomic_vrs):
+    ret_m918t_vrs_copy = deepcopy(ret_m918t_vrs)
+    hgvs_p = "NP_065681.1:p.Met918Thr"
+    ret_m918t_vrs_copy["expressions"] = [
+        {"syntax": "hgvs.p", "value": hgvs_p},
+        {"syntax": "hgvs.p", "value": "ENSP00000347942.3:p.Met918Thr"},
+    ]
+
+    civic_mpid113_cdna_vrs_copy = deepcopy(civic_mpid113_cdna_vrs)
+    hgvs_c = "NM_020975.4:c.2753T>C"
+    civic_mpid113_cdna_vrs_copy["name"] = hgvs_c
+    civic_mpid113_cdna_vrs_copy["expressions"] = [{"syntax": "hgvs.c", "value": hgvs_c}]
+
+    civic_mpid113_genomic_vrs_copy = deepcopy(civic_mpid113_genomic_vrs)
+    hgvs_g = "NC_000010.11:g.43121968T>C"
+    civic_mpid113_genomic_vrs_copy["name"] = hgvs_g
+    civic_mpid113_genomic_vrs_copy["expressions"] = [
+        {"syntax": "hgvs.g", "value": hgvs_g},
+        {"syntax": "hgvs.g", "value": "NC_000010.10:g.43617416T>C"},
+    ]
+
+    return {
+        "id": "civic.mpid:113",
+        "type": "CategoricalVariant",
+        "description": "RET M918T is the most common somatically acquired mutation in medullary thyroid cancer (MTC). While there currently are no RET-specific inhibiting agents, promiscuous kinase inhibitors have seen some success in treating RET overactivity. Data suggests however, that the M918T mutation may lead to drug resistance, especially against the VEGFR-inhibitor motesanib. It has also been suggested that RET M918T leads to more aggressive MTC with a poorer prognosis.",
+        "name": "RET M918T",
+        "aliases": ["MET918THR"],
+        "constraints": [
+            {
+                "type": "DefiningAlleleConstraint",
+                "allele": ret_m918t_vrs_copy,
+                "relations": [
+                    {
+                        "primaryCoding": {
+                            "system": "ga4gh-gks-term:allele-relation",
+                            "code": "liftover_to",
+                        }
+                    },
+                    {
+                        "primaryCoding": {
+                            "system": "http://www.sequenceontology.org",
+                            "code": "translation_of",
+                        }
+                    },
+                ],
+            }
+        ],
+        "mappings": [
+            {
+                "coding": {
+                    "id": "dbsnp:rs74799832",
+                    "code": "rs74799832",
+                    "system": "https://www.ncbi.nlm.nih.gov/snp/",
+                },
+                "relation": "relatedMatch",
+            },
+            {
+                "coding": {
+                    "id": "clingen.allele:CA009082",
+                    "code": "CA009082",
+                    "system": "https://reg.clinicalgenome.org/redmine/projects/registry/genboree_registry/by_canonicalid?canonicalid=",
+                },
+                "relation": "relatedMatch",
+            },
+            {
+                "coding": {
+                    "id": "clinvar:13919",
+                    "code": "13919",
+                    "system": "https://www.ncbi.nlm.nih.gov/clinvar/variation/",
+                },
+                "relation": "relatedMatch",
+            },
+            {
+                "coding": {
+                    "id": "civic.mpid:113",
+                    "code": "113",
+                    "system": "https://civicdb.org/links/molecular_profile/",
+                },
+                "relation": "exactMatch",
+            },
+            {
+                "coding": {
+                    "code": "113",
+                    "id": "civic.vid:113",
+                    "name": "M918T",
+                    "system": "https://civicdb.org/links/variant/",
+                    "extensions": [
+                        {"name": "subtype", "value": "gene_variant"},
+                        {
+                            "name": "variantTypes",
+                            "value": [
+                                {
+                                    "coding": {
+                                        "id": "civic.variant_type:47",
+                                        "code": "SO:0001583",
+                                        "name": "Missense Variant",
+                                        "system": "http://www.sequenceontology.org/browser/current_svn/term/",
+                                    },
+                                    "relation": "exactMatch",
+                                }
+                            ],
+                        },
+                    ],
+                },
+                "relation": "exactMatch",
+            },
+        ],
+        "members": [
+            civic_mpid113_cdna_vrs_copy,
+            civic_mpid113_genomic_vrs_copy,
+            ret_m918t_vrs_copy,
+        ],
+        "extensions": [
+            {
+                "name": "representativeVariantCoordinates",
+                "value": {
+                    "chromosome": "10",
+                    "start": 43617416,
+                    "stop": 43617416,
+                    "reference_bases": "T",
+                    "variant_bases": "C",
+                    "representative_transcript": "ENST00000355710.3",
+                    "ensembl_version": 75,
+                    "reference_build": "GRCh37",
+                    "type": "coordinates",
+                },
+            },
+            {
+                "name": "molecularProfileScore",
+                "value": 139.0,
+            },
+            {
+                "name": "hgvsDescriptions",
+                "value": [
+                    "ENST00000355710.3:c.2753T>C",
+                    "NM_020975.4:c.2753T>C",
+                    "NC_000010.10:g.43617416T>C",
+                    "NP_065681.1:p.Met918Thr",
+                    "NC_000010.11:g.43121968T>C",
+                    "ENSP00000347942.3:p.Met918Thr",
+                ],
+            },
+            {
+                "name": "maneSelectTranscript",
+                "value": "ENST00000355710.8:c.2753T>C",
+            },
+            {"name": "categoricalVariationType", "value": "ProteinSequenceConsequence"},
+        ],
+    }
+
+
+@pytest.fixture(scope="module")
+def civic_mpid113_undefined(civic_mpid113):
+    """Create test fixture for undefined categorical variant"""
+
+    mp = deepcopy(civic_mpid113)
+    del mp["constraints"]
+    del mp["members"]
+
+    for ext in mp["extensions"]:
+        if ext["name"] == "categoricalVariationType":
+            ext["value"] = "Undefined"
+
+    return mp
+
+
+@pytest.fixture(scope="module")
+def gks_aid202_proposition(gks_gid42, civic_mpid113):
+    """Create test fixture forCIVIC AID6 proposition"""
+    return {
+        "type": "VariantOncogenicityProposition",
+        "geneContextQualifier": gks_gid42,
+        "objectTumorType": {
+            "id": "civic.did:15",
+            "conceptType": "Disease",
+            "name": "Medullary Thyroid Carcinoma",
+            "mappings": [
+                {
+                    "coding": {
+                        "code": "DOID:3973",
+                        "system": "https://disease-ontology.org/?id=",
+                    },
+                    "relation": "exactMatch",
+                }
+            ],
+        },
+        "alleleOriginQualifier": {
+            "name": "somatic",
+            "mappings": [
+                {
+                    "coding": {
+                        "code": "SOMATIC",
+                        "system": "https://civicdb.org",
+                        "iris": [
+                            "https://civic.readthedocs.io/en/latest/model/evidence/origin.html"
+                        ],
+                    },
+                    "relation": "exactMatch",
+                }
+            ],
+        },
+        "predicate": "isOncogenicFor",
+        "subjectVariant": civic_mpid113,
+    }
+
+
+@pytest.fixture(scope="module")
+def gks_aid202(gks_aid202_proposition):
+    """Create CIVIC AID6 GKS representation."""
+    params = {
+        "id": "civic.aid:202",
+        "type": "Statement",
+        "description": "Published sequencing studies have shown that RET mutations are very common in medullary thryoid carcinoma (MTC) and M918T is the most common specific variant, especially in the MEN2B clinical subtype of familial disease (civic.EID:78) but also in sporadic cases(civic.EID:12800). M918T mutations may predict worse outcomes (civic.EID:74). Biochemical and functional characterization demonstrates that the M918T mutation leads to functional activation of RET relative to wild-type through multiple complementary mechanisms, including increased ATP affinity (>10-fold) and complex stability, reduced conformational rigidity, and the promotion of ligand-independent dimerization and autophosphorylation (civic.EID:12805). Exogenous expression has been shown to induce transformation of Ba/F3 cells (civic.EID:11723), and drive colony formation in NIH3T3 cells (civic.EID:12709, OS2). RET M918T occurs in the region of the tyrosine kinase domain which is associated with multiple endocrine neoplasia type 2 B (OM1). RET M918T is predicted to be deleterious (CHASMplus score 0.314 > VECS gene-specific cutoff of 0.22, OP1). Eleven instances of the variant occur in cancerhotspots.org (V2): 6 Thyroid, 4 Adrenal Gland, 1 Breast (OP3). The variant is absent in gnomAD database (v4.1.0, OP4). Together these criteria indicate that M918T is likely oncogenic, with a score of 9.",
+        "proposition": gks_aid202_proposition,
+        "strength": {
+            "primaryCoding": {
+                "code": "likely",
+                "system": "ClinGen/CGC/VICC Guidelines for Oncogenicity, 2022",
+            }
+        },
+        "classification": {
+            "primaryCoding": {
+                "code": "likely oncogenic",
+                "system": "ClinGen/CGC/VICC Guidelines for Oncogenicity, 2022",
+            }
+        },
+        "reportedIn": [
+            "https://civicdb.org/links/assertion/202",
+            {
+                "id": "civic.sid:44",
+                "type": "Document",
+                "name": "Elisei et al., 2008",
+                "title": "Prognostic significance of somatic RET oncogene mutations in sporadic medullary thyroid cancer: a 10-year follow-up study.",
+                "urls": [
+                    "https://civicdb.org/links/evidence/74",
+                    "https://civicdb.org/links/source/44",
+                    "http://www.ncbi.nlm.nih.gov/pubmed/18073307",
+                    "https://civicdb.org/links/evidence/12800",
+                ],
+                "pmid": "18073307",
+            },
+            {
+                "id": "civic.sid:92",
+                "type": "Document",
+                "name": "Egawa et al., 1998",
+                "title": "Genotype-phenotype correlation of patients with multiple endocrine neoplasia type 2 in Japan.",
+                "urls": [
+                    "https://civicdb.org/links/evidence/78",
+                    "https://civicdb.org/links/source/92",
+                    "http://www.ncbi.nlm.nih.gov/pubmed/9839497",
+                ],
+                "pmid": "9839497",
+            },
+            {
+                "id": "civic.sid:5458",
+                "type": "Document",
+                "name": "Romei et al., 2018",
+                "title": "RET mutation heterogeneity in primary advanced medullary thyroid cancers and their metastases.",
+                "urls": [
+                    "https://civicdb.org/links/evidence/12711",
+                    "https://civicdb.org/links/source/5458",
+                    "http://www.ncbi.nlm.nih.gov/pubmed/29515777",
+                    "https://www.ncbi.nlm.nih.gov/pmc/articles/PMC5839408",
+                ],
+                "pmid": "29515777",
+            },
+            {
+                "id": "civic.sid:5519",
+                "type": "Document",
+                "name": "Gujral et al., 2006",
+                "title": "Molecular mechanisms of RET receptor-mediated oncogenesis in multiple endocrine neoplasia 2B.",
+                "urls": [
+                    "https://civicdb.org/links/evidence/12805",
+                    "https://civicdb.org/links/source/5519",
+                    "http://www.ncbi.nlm.nih.gov/pubmed/17108110",
+                ],
+                "pmid": "17108110",
+            },
+            {
+                "id": "civic.sid:4870",
+                "type": "Document",
+                "name": "Zhao et al., 2020",
+                "title": "Identifying novel oncogenic RET mutations and characterising their sensitivity to RET-specific inhibitors.",
+                "urls": [
+                    "https://civicdb.org/links/evidence/11723",
+                    "https://civicdb.org/links/source/4870",
+                    "http://www.ncbi.nlm.nih.gov/pubmed/32284345",
+                ],
+                "pmid": "32284345",
+            },
+            {
+                "id": "civic.sid:4953",
+                "type": "Document",
+                "name": "Ceccherini et al., 1997",
+                "title": "Somatic in frame deletions not involving juxtamembranous cysteine residues strongly activate the RET proto-oncogene.",
+                "urls": [
+                    "https://civicdb.org/links/evidence/12709",
+                    "https://civicdb.org/links/source/4953",
+                    "http://www.ncbi.nlm.nih.gov/pubmed/9191060",
+                ],
+                "pmid": "9191060",
+            },
+        ],
+        "direction": "supports",
+        "specifiedBy": _ccv_method("guideline"),
+        "hasEvidenceLines": [
+            {
+                "type": "EvidenceLine",
+                "directionOfEvidenceProvided": "supports",
+                "strengthOfEvidenceProvided": {
+                    "primaryCoding": {
+                        "code": "moderate",
+                        "system": "ClinGen/CGC/VICC Guidelines for Oncogenicity, 2022",
+                    }
+                },
+                "evidenceOutcome": {
+                    "primaryCoding": {
+                        "code": "OM1",
+                        "system": "ClinGen/CGC/VICC Guidelines for Oncogenicity, 2022",
+                    }
+                },
+                "scoreOfEvidenceProvided": 2,
+                "specifiedBy": _ccv_method("functional_domain_location"),
+            },
+            {
+                "type": "EvidenceLine",
+                "directionOfEvidenceProvided": "supports",
+                "strengthOfEvidenceProvided": {
+                    "primaryCoding": {
+                        "code": "strong",
+                        "system": "ClinGen/CGC/VICC Guidelines for Oncogenicity, 2022",
+                    }
+                },
+                "evidenceOutcome": {
+                    "primaryCoding": {
+                        "code": "OS2",
+                        "system": "ClinGen/CGC/VICC Guidelines for Oncogenicity, 2022",
+                    }
+                },
+                "scoreOfEvidenceProvided": 4,
+                "specifiedBy": _ccv_method("functional_assay"),
+            },
+            {
+                "type": "EvidenceLine",
+                "directionOfEvidenceProvided": "supports",
+                "strengthOfEvidenceProvided": {
+                    "primaryCoding": {
+                        "code": "supporting",
+                        "system": "ClinGen/CGC/VICC Guidelines for Oncogenicity, 2022",
+                    }
+                },
+                "evidenceOutcome": {
+                    "primaryCoding": {
+                        "code": "OP4",
+                        "system": "ClinGen/CGC/VICC Guidelines for Oncogenicity, 2022",
+                    }
+                },
+                "scoreOfEvidenceProvided": 1,
+                "specifiedBy": _ccv_method("population_frequency"),
+            },
+            {
+                "type": "EvidenceLine",
+                "directionOfEvidenceProvided": "supports",
+                "strengthOfEvidenceProvided": {
+                    "primaryCoding": {
+                        "code": "supporting",
+                        "system": "ClinGen/CGC/VICC Guidelines for Oncogenicity, 2022",
+                    }
+                },
+                "evidenceOutcome": {
+                    "primaryCoding": {
+                        "code": "OP1",
+                        "system": "ClinGen/CGC/VICC Guidelines for Oncogenicity, 2022",
+                    }
+                },
+                "scoreOfEvidenceProvided": 1,
+                "specifiedBy": _ccv_method("computational_prediction"),
+            },
+            {
+                "type": "EvidenceLine",
+                "directionOfEvidenceProvided": "supports",
+                "strengthOfEvidenceProvided": {
+                    "primaryCoding": {
+                        "code": "supporting",
+                        "system": "ClinGen/CGC/VICC Guidelines for Oncogenicity, 2022",
+                    }
+                },
+                "evidenceOutcome": {
+                    "primaryCoding": {
+                        "code": "OP3",
+                        "system": "ClinGen/CGC/VICC Guidelines for Oncogenicity, 2022",
+                    }
+                },
+                "scoreOfEvidenceProvided": 1,
+                "specifiedBy": _ccv_method("somatic_hotspot_recurrence"),
+            },
+        ],
+    }
+    return VariantOncogenicityStatement(**params)
+
+
 class TestCivicVcfRecord(object):
     def test_protein_altering(self, caplog, v600e):
         record = CivicVcfRecord(v600e)
@@ -747,8 +1321,60 @@ class TestCivicVcfRecord(object):
 class TestCivicGksMolecularProfile(object):
     """Test that CivicGksMolecularProfile works as expected"""
 
-    def test_get_extensions(self, v600e_mp):
-        """Test that get_extensions method works as expected"""
+    def test_valid(
+        self,
+        ret_m918t_vrs,
+        civic_mpid113,
+        civic_mpid113_cdna_vrs,
+        civic_mpid113_genomic_vrs,
+        monkeypatch,
+    ):
+
+        def normalize_side_effect(expr):
+            if expr == "RET M918T":
+                return Allele.model_validate(ret_m918t_vrs)
+
+            if expr == "NM_020975.4:c.2753T>C":
+                return Allele.model_validate(civic_mpid113_cdna_vrs)
+
+            if expr in ["NC_000010.10:g.43617416T>C", "NC_000010.11:g.43121968T>C"]:
+                return Allele.model_validate(civic_mpid113_genomic_vrs)
+
+            if expr in [
+                "ENST00000355710.3:c.2753T>C",
+                "ENST00000355710.8:c.2753T>C",
+            ]:
+                return None
+
+            raise AssertionError(f"Unexpected normalize query: {expr}")
+
+        mp = civic.get_molecular_profile_by_id(113)
+
+        variation_normalizer = Mock(spec=VariationNormalizerDataProxy)
+        variation_normalizer.normalize.side_effect = normalize_side_effect
+        variation_normalizer.normalize_molecular_profile.side_effect = (
+            lambda molecular_profile: variation_normalizer.normalize("RET M918T")
+        )
+
+        monkeypatch.setattr(
+            CivicGksMolecularProfile, "_variation_normalizer", variation_normalizer
+        )
+        gks_mp = CivicGksMolecularProfile(molecular_profile=mp)
+
+        assert variation_normalizer.normalize.call_count == 6
+
+        diff = DeepDiff(
+            gks_mp.model_dump(exclude_none=True),
+            civic_mpid113,
+            ignore_order=True,
+        )
+
+        assert diff == {}
+
+    def test_extensions_preserve_source_hgvs_descriptions(
+        self, v600e_mp, mocked_normalizer
+    ):
+        """Source HGVS descriptions are retained even when not VRS expressions."""
         variant = v600e_mp.variants[0]
 
         with (
@@ -764,28 +1390,252 @@ class TestCivicGksMolecularProfile(object):
             ),
         ):
             gks_mp = CivicGksMolecularProfile(v600e_mp)
-            extensions = gks_mp.get_extensions(v600e_mp)
+            extensions = gks_mp.extensions
             assert extensions
 
-            expressions = next(
-                (ext for ext in extensions if ext.name == "expressions"), None
-            )
-            assert expressions is None
+            extension_values = {ext.name: ext.value for ext in extensions}
+            assert extension_values["hgvsDescriptions"] == [
+                "N/A",
+                "XR_001744858.1:n.1823-3918T>A",
+            ]
+            assert "maneSelectTranscript" not in extension_values
 
-    def test_na_clinvar_mapping(self, v600e_mp):
+    def test_expressions_deduplicate_mane_select(self, v600e_mp):
+        """A MANE Select expression already in HGVS descriptions is emitted once."""
+        variant = v600e_mp.variants[0]
+        mane_select = "NM_005228.5:c.1799T>A"
+
+        with (
+            patch.object(variant, "hgvs_expressions", new=[mane_select]),
+            patch.object(variant, "mane_select_transcript", new=mane_select),
+        ):
+            expressions = CivicGksMolecularProfile._get_expressions(variant)
+
+        assert len(expressions) == 1
+        assert expressions[0].value == mane_select
+        assert expressions[0].extensions == [Extension(name="isManeSelect", value=True)]
+
+    def test_na_clinvar_mapping(self, v600e_mp, mocked_normalizer):
         """Test that get_aliases_and_mappings method works as expected when no clinvar entry found"""
         variant = v600e_mp.variants[0]
 
         with patch.object(variant, "clinvar_entries", new=["N/A"]):
             gks_mp = CivicGksMolecularProfile(v600e_mp)
-            _, mappings = gks_mp.get_aliases_and_mappings(v600e_mp)
+            mappings = gks_mp.mappings
             assert mappings
             assert not any(
                 m.coding.system == "https://www.ncbi.nlm.nih.gov/clinvar/variation/"
                 for m in mappings
             )
 
-    def test_no_representative_coordiantes(self):
+    def test_build_constraints_gene_mutation(self, mocked_normalizer):
+        mp = civic.get_molecular_profile_by_id(395)
+        gks_mp = CivicGksMolecularProfile(mp)
+        constraints = gks_mp.constraints
+        assert constraints
+        assert len(constraints) == 1
+        assert gks_mp.members is None
+        assert constraints[0].model_dump(exclude_none=True) == {
+            "type": "FeatureContextConstraint",
+            "featureContext": {
+                "primaryCoding": {
+                    "code": "673",
+                    "id": "ncbigene:673",
+                    "system": "https://www.ncbi.nlm.nih.gov/gene/",
+                }
+            },
+        }
+
+        categorical_variation_type = next(
+            (
+                ext.value
+                for ext in gks_mp.extensions
+                if ext.name == "categoricalVariationType"
+            ),
+            None,
+        )
+        assert categorical_variation_type == "FeatureContext"
+
+    @patch.object(
+        CivicGksGene,
+        "get_mappings",
+    )
+    def test_build_constraints_no_gene_mappings(
+        self,
+        test_get_mappings,
+        mocked_normalizer,
+    ):
+        test_get_mappings.return_value = []
+
+        mp = civic.get_molecular_profile_by_id(395)
+
+        with pytest.raises(
+            CivicGksRecordError,
+            match="Unable to retrieve mappings for gene 5",
+        ):
+            CivicGksMolecularProfile(mp)
+
+    def test_build_constraints_normalization_failure(
+        self, civic_mpid113_undefined, monkeypatch
+    ):
+        mp = civic.get_molecular_profile_by_id(113)
+
+        variation_normalizer = Mock()
+        variation_normalizer.normalize_molecular_profile.return_value = None
+
+        monkeypatch.setattr(
+            CivicGksMolecularProfile, "_variation_normalizer", variation_normalizer
+        )
+        gks_mp = CivicGksMolecularProfile(mp)
+        diff = DeepDiff(
+            gks_mp.model_dump(exclude_none=True),
+            civic_mpid113_undefined,
+            ignore_order=True,
+        )
+        assert diff == {}
+
+    def test_build_constraints_allele(self, braf_v600e_vrs, mocked_normalizer):
+        mp = civic.get_molecular_profile_by_id(12)
+        normalized_allele = braf_v600e_vrs.model_dump(exclude_none=True)
+
+        gks_mp = CivicGksMolecularProfile(mp)
+        assert braf_v600e_vrs.model_dump(exclude_none=True) == normalized_allele
+
+        constraints = gks_mp.constraints
+        assert constraints
+        assert len(constraints) == 1
+        constraint = constraints[0].model_dump(exclude_none=True)
+        protein_expressions = constraint["allele"].pop("expressions")
+        assert constraint == {
+            "type": "DefiningAlleleConstraint",
+            "allele": normalized_allele,
+            "relations": [
+                {
+                    "primaryCoding": {
+                        "code": "liftover_to",
+                        "system": "ga4gh-gks-term:allele-relation",
+                    }
+                },
+                {
+                    "primaryCoding": {
+                        "code": "translation_of",
+                        "system": "http://www.sequenceontology.org",
+                    }
+                },
+            ],
+        }
+        assert protein_expressions
+        assert {expression["syntax"] for expression in protein_expressions} == {
+            "hgvs.p"
+        }
+
+    def test_build_members_does_not_mutate_normalized_variation(self, braf_v600e_vrs):
+        """Member metadata is added to a copy of the normalizer result."""
+        normalized_allele = braf_v600e_vrs.model_dump(exclude_none=True)
+        expression = Expression(syntax=Syntax.HGVS_C, value="NM_004333.6:c.1799T>A")
+        variation_normalizer = Mock()
+        variation_normalizer.normalize.return_value = braf_v600e_vrs
+        original_normalizer = CivicGksMolecularProfile._variation_normalizer
+
+        try:
+            CivicGksMolecularProfile.configure_variation_normalizer(
+                variation_normalizer
+            )
+            members = CivicGksMolecularProfile._build_members(
+                [expression], [Syntax.HGVS_C], None
+            )
+        finally:
+            CivicGksMolecularProfile._variation_normalizer = original_normalizer
+
+        assert braf_v600e_vrs.model_dump(exclude_none=True) == normalized_allele
+        assert len(members) == 1
+        assert members[0].root.name == expression.value
+        assert members[0].root.expressions == [expression]
+
+    def test_build_constraints_copy_number_change(
+        self,
+        braf_amplification_vrs,
+        monkeypatch,
+    ):
+        mp = civic.get_molecular_profile_by_id(1243)
+
+        variation_normalizer = Mock()
+        variation_normalizer.normalize_molecular_profile.return_value = (
+            braf_amplification_vrs
+        )
+
+        monkeypatch.setattr(
+            CivicGksMolecularProfile, "_variation_normalizer", variation_normalizer
+        )
+        gks_mp = CivicGksMolecularProfile(mp)
+        constraints = gks_mp.constraints
+        assert constraints
+        assert len(constraints) == 2
+        constraints_dict = [c.model_dump(exclude_none=True) for c in constraints]
+        diff = DeepDiff(
+            constraints_dict,
+            [
+                {
+                    "type": "CopyChangeConstraint",
+                    "copyChange": braf_amplification_vrs.copyChange,
+                },
+                {
+                    "type": "DefiningLocationConstraint",
+                    "location": braf_amplification_vrs.location.model_dump(
+                        exclude_none=True
+                    ),
+                    "relations": [
+                        {
+                            "primaryCoding": {
+                                "code": "liftover_to",
+                                "system": "ga4gh-gks-term:allele-relation",
+                            }
+                        }
+                    ],
+                    "matchCharacteristic": {
+                        "primaryCoding": {
+                            "code": "is_within",
+                            "system": "ga4gh-gks-term:location-match",
+                        }
+                    },
+                },
+            ],
+            ignore_order=True,
+        )
+        assert diff == {}
+
+        categorical_variation_type = next(
+            (
+                ext.value
+                for ext in gks_mp.extensions
+                if ext.name == "categoricalVariationType"
+            ),
+            None,
+        )
+        assert categorical_variation_type == "CategoricalCnv"
+
+    def test_build_constraints_unsupported_vrs_type(
+        self,
+        monkeypatch,
+    ):
+        # Need to pick non- Gene Mutation MP ID
+        # Mocked value is dummy value purely for test purposes
+        mp = civic.get_molecular_profile_by_id(1243)
+        variation_normalizer = Mock()
+        variation_normalizer.normalize_molecular_profile.return_value = CopyNumberCount(
+            copies=1, location=iriReference("#/location/1")
+        )
+
+        monkeypatch.setattr(
+            CivicGksMolecularProfile, "_variation_normalizer", variation_normalizer
+        )
+        with pytest.raises(
+            CivicGksRecordError,
+            match="Unsupported VRS variation type returned by Variation Normalizer. mpid=1243, type='CopyNumberCount'",
+        ):
+            CivicGksMolecularProfile(mp)
+
+    def test_no_representative_coordinates(self):
         """Test that empty representative coordinates do not get an extension"""
         gks_mp = CivicGksMolecularProfile(civic.get_molecular_profile_by_id(2261))
         assert gks_mp.extensions
@@ -793,7 +1643,7 @@ class TestCivicGksMolecularProfile(object):
             (
                 ext
                 for ext in gks_mp.extensions
-                if ext.name == "CIViC representative coordinate"
+                if ext.name == "representativeVariantCoordinates"
             ),
             None,
         )
@@ -823,8 +1673,10 @@ class TestCivicGksEvidence(object):
 class TestCivicGksClinSigAssertion(object):
     """Test that CivicGksClinSigAssertion works as expected"""
 
-    def test_valid_single_therapy(self, aid6, gks_aid6):
+    @patch("civicpy.exports.civic_gks_record.CivicGksMolecularProfile")
+    def test_valid_single_therapy(self, test_mp, aid6, gks_aid6, gks_mpid33):
         """Test that single therapy works as expected"""
+        test_mp.return_value = CategoricalVariant.model_validate(gks_mpid33)
         record = CivicGksClinSigAssertion(aid6)
         assert isinstance(record, VariantClinicalSignificanceStatement)
         assert len(record.hasEvidenceLines) == 1
@@ -845,7 +1697,7 @@ class TestCivicGksClinSigAssertion(object):
         )
         assert diff == {}, gks_aid6.id
 
-    def test_valid_combination_therapy(self, aid7):
+    def test_valid_combination_therapy(self, aid7, mocked_normalizer):
         """Test that combination therapy works as expected"""
         record = CivicGksClinSigAssertion(aid7)
         assert isinstance(record, VariantClinicalSignificanceStatement)
@@ -875,8 +1727,10 @@ class TestCivicGksClinSigAssertion(object):
     @patch.object(
         civic.FusionVariant, "gene", new=civic.get_gene_by_id(1590), create=True
     )
+    @patch("civicpy.exports.civic_gks_record.CivicGksMolecularProfile")
     def test_valid_substitution_therapy(
         self,
+        test_mp,
         test_coordinates,
         test_clinvar_entries,
         test_allele_registry_id,
@@ -885,8 +1739,10 @@ class TestCivicGksClinSigAssertion(object):
         test_evidence_items,
         test_is_valid_for_gks_json,
         aid19,
+        civic_mpid113,
     ):
         """Test that substitution therapy works as expected"""
+        test_mp.return_value = CategoricalVariant.model_validate(civic_mpid113)
         test_coordinates.return_value = None
         test_clinvar_entries.return_value = []
         test_allele_registry_id.return_value = None
@@ -904,7 +1760,7 @@ class TestCivicGksClinSigAssertion(object):
         therapy_ids = {t.id for t in therapy.therapies}
         assert therapy_ids == {"civic.tid:5", "civic.tid:20"}
 
-    def test_valid_prognostic(self, aid20):
+    def test_valid_prognostic(self, aid20, mocked_normalizer):
         """Test that valid prognostic assertion works as expected"""
         record = CivicGksClinSigAssertion(aid20)
         assert isinstance(record, VariantClinicalSignificanceStatement)
@@ -919,7 +1775,9 @@ class TestCivicGksClinSigAssertion(object):
 
     @patch.object(civic.Assertion, "evidence_items", new_callable=PropertyMock)
     @patch.object(civic.Evidence, "is_valid_for_gks_json")
-    def test_citations(self, test_is_valid_for_gks_json, test_evidence_items, aid20):
+    def test_citations(
+        self, test_is_valid_for_gks_json, test_evidence_items, aid20, mocked_normalizer
+    ):
         """Test that citations extension is working correctly for EIDs that are not valid for GKS"""
         test_evidence_items.return_value = [civic.get_evidence_by_id(11881)]
         test_is_valid_for_gks_json.return_value = False
@@ -957,6 +1815,7 @@ class TestCivicGksDiagnosticAssertion(object):
 
     def test_valid(
         self,
+        mocked_normalizer,
         aid9,
         aid93,
         gks_aid93_object_condition,
@@ -1007,14 +1866,6 @@ class TestCivicGksDiagnosticAssertion(object):
         )
         assert diff == {}
 
-    def test_clinvar_accession_ext(self):
-        a = civic.get_assertion_by_id(193)
-        record = CivicGksClinSigAssertion(a, approval=a.approvals[0])
-        assert isinstance(record, VariantClinicalSignificanceStatement)
-        assert [ext.model_dump(exclude_none=True) for ext in record.extensions] == [
-            {"name": "clinvar_accession", "value": "SCV007542591"}
-        ]
-
     def test_invalid(self, aid117):
         """Test that unsupported assertion types raise exceptions"""
 
@@ -1027,10 +1878,134 @@ class TestCivicGksDiagnosticAssertion(object):
             CivicGksClinSigAssertion(aid117)
 
 
+class TestCivicGksOncogenicAssertion(object):
+    """Test that CivicGksOncogenicAssertion works as expected"""
+
+    @patch("civicpy.exports.civic_gks_record.CivicGksMolecularProfile")
+    def test_valid(
+        self,
+        test_mp,
+        civic_mpid113,
+        aid202,
+        gks_aid202,
+    ):
+        """Test that valid oncogenic assertions works as expected"""
+
+        def evidence_key(item: dict) -> str:
+            return item["evidenceOutcome"]["primaryCoding"]["code"]
+
+        test_mp.return_value = CategoricalVariant.model_validate(civic_mpid113)
+        record = CivicGksOncogenicAssertion(aid202, approval=None)
+
+        assert isinstance(record, VariantOncogenicityStatement)
+
+        actual = record.model_dump(exclude_none=True)
+        expected = gks_aid202.model_dump(exclude_none=True)
+
+        assert set(actual.keys()) == set(expected.keys())
+
+        # Split out due to large record
+        for key in expected:
+            if key == "hasEvidenceLines":
+                actual_evidence = actual[key]
+                expected_evidence = expected[key]
+
+                assert len(actual_evidence) == len(expected_evidence), (
+                    f"Mismatch in hasEvidenceLines length: "
+                    f"actual={len(actual_evidence)}, expected={len(expected_evidence)}"
+                )
+
+                actual_by_code = {evidence_key(item): item for item in actual_evidence}
+                expected_by_code = {
+                    evidence_key(item): item for item in expected_evidence
+                }
+
+                assert set(actual_by_code) == set(expected_by_code), (
+                    "Mismatch in hasEvidence evidenceOutcome.primaryCoding.code values"
+                )
+
+                for code in expected_by_code:
+                    diff = DeepDiff(
+                        actual_by_code[code],
+                        expected_by_code[code],
+                        ignore_order=True,
+                    )
+
+                    assert diff == {}, (
+                        "Mismatch in hasEvidence item with "
+                        f"evidenceOutcome.primaryCoding.code={code}"
+                    )
+
+                continue
+
+            diff = DeepDiff(
+                actual[key],
+                expected[key],
+                ignore_order=True,
+            )
+
+            assert diff == {}, f"Mismatch in key: {key}"
+
+    def test_invalid(self, aid6):
+        """Test that unsupported assertion types raise exceptions"""
+
+        with pytest.raises(
+            CivicGksRecordError,
+            match=re.escape("Assertion type must be one of ['ONCOGENIC']"),
+        ):
+            CivicGksOncogenicAssertion(aid6)
+
+
 class TestCivicGksRecord(object):
     """Test that GKS Record helper functions work correctly"""
 
-    def test_unsupported_assertion_type(self):
+    @patch("civicpy.exports.civic_gks_record.VariationNormalizerRESTDataProxy")
+    def test_configured_variation_normalizer_is_shared(self, mock_rest_normalizer):
+        original_normalizer = CivicGksMolecularProfile._variation_normalizer
+        variation_normalizer = Mock(spec=VariationNormalizerDataProxy)
+
+        try:
+            CivicGksMolecularProfile.configure_variation_normalizer(
+                variation_normalizer
+            )
+
+            assert (
+                CivicGksMolecularProfile._get_variation_normalizer()
+                is variation_normalizer
+            )
+            assert (
+                CivicGksMolecularProfile._get_variation_normalizer()
+                is variation_normalizer
+            )
+            assert "_variation_normalizer" not in CivicGksMolecularProfile.model_fields
+            mock_rest_normalizer.assert_not_called()
+        finally:
+            CivicGksMolecularProfile._variation_normalizer = original_normalizer
+
+    @patch("civicpy.exports.civic_gks_record.VariationNormalizerRESTDataProxy")
+    def test_default_variation_normalizer_is_initialized_lazily(
+        self, mock_rest_normalizer
+    ):
+        original_normalizer = CivicGksMolecularProfile._variation_normalizer
+        variation_normalizer = Mock(spec=VariationNormalizerDataProxy)
+        mock_rest_normalizer.return_value = variation_normalizer
+
+        try:
+            CivicGksMolecularProfile._variation_normalizer = None
+
+            assert (
+                CivicGksMolecularProfile._get_variation_normalizer()
+                is variation_normalizer
+            )
+            assert (
+                CivicGksMolecularProfile._get_variation_normalizer()
+                is variation_normalizer
+            )
+            mock_rest_normalizer.assert_called_once_with()
+        finally:
+            CivicGksMolecularProfile._variation_normalizer = original_normalizer
+
+    def test_unsupported_assertion_type(self, mocked_normalizer):
         """Test that unsupported assertion types raise NotImplementedError"""
 
         with pytest.raises(
@@ -1039,6 +2014,18 @@ class TestCivicGksRecord(object):
         ):
             create_gks_record_from_assertion(civic.get_assertion_by_id(17))
 
+    @patch("civicpy.exports.civic_gks_record.CivicGksClinSigAssertion")
+    def test_factory_preserves_positional_approval(self, mock_gks_assertion, aid6):
+        """The factory retains its existing positional approval argument."""
+        approval = Mock()
+
+        create_gks_record_from_assertion(aid6, approval)
+
+        mock_gks_assertion.assert_called_once_with(
+            aid6,
+            approval=approval,
+        )
+
     @pytest.mark.parametrize(
         (
             "civic_assertion_fixture_name",
@@ -1046,6 +2033,11 @@ class TestCivicGksRecord(object):
             "should_raise_error",
         ),
         (
+            [
+                "aid202",
+                ClinVarSubmissionType.ONCOGENICITY,
+                False,
+            ],
             [
                 "aid202",
                 ClinVarSubmissionType.CLINICAL_IMPACT,
@@ -1057,14 +2049,29 @@ class TestCivicGksRecord(object):
                 False,
             ],
             [
+                "aid9",
+                ClinVarSubmissionType.ONCOGENICITY,
+                True,
+            ],
+            [
                 "aid20",
                 ClinVarSubmissionType.CLINICAL_IMPACT,
                 False,
             ],
             [
+                "aid20",
+                ClinVarSubmissionType.ONCOGENICITY,
+                True,
+            ],
+            [
                 "aid6",
                 ClinVarSubmissionType.CLINICAL_IMPACT,
                 False,
+            ],
+            [
+                "aid6",
+                ClinVarSubmissionType.ONCOGENICITY,
+                True,
             ],
         ),
     )
@@ -1074,6 +2081,7 @@ class TestCivicGksRecord(object):
         civic_assertion_fixture_name,
         submission_type_filter,
         should_raise_error,
+        mocked_normalizer,
     ):
         """Test that create_gks_record_from_assertion works correctly when submission filter is applied"""
         civic_aid = request.getfixturevalue(civic_assertion_fixture_name)
@@ -1083,17 +2091,33 @@ class TestCivicGksRecord(object):
                 match=rf"Assertion type {civic_aid.assertion_type} is not supported for ClinVar submission type {submission_type_filter.value}",
             ):
                 create_gks_record_from_assertion(
-                    civic_aid, submission_type_filter=submission_type_filter
+                    civic_aid,
+                    submission_type_filter=submission_type_filter,
                 )
         else:
             assert create_gks_record_from_assertion(
-                civic_aid, submission_type_filter=submission_type_filter
+                civic_aid,
+                submission_type_filter=submission_type_filter,
             )
 
-    def test_clinvar_accession_ext(self):
+    def test_clinvar_accession_ext(self, mocked_normalizer):
         a = civic.get_assertion_by_id(193)
-        record = create_gks_record_from_assertion(a, approval=a.approvals[0])
+        record = create_gks_record_from_assertion(
+            a,
+            approval=a.approvals[0],
+        )
         assert isinstance(record, VariantClinicalSignificanceStatement)
         assert [ext.model_dump(exclude_none=True) for ext in record.extensions] == [
-            {"name": "clinvar_accession", "value": "SCV007542591"}
+            {"name": "clinvarAccession", "value": "SCV007542591"}
         ]
+
+    def test_assertion_invalid(self, aid117, mocked_normalizer):
+        """Test that invalid assertion raise exceptions"""
+
+        with pytest.raises(
+            CivicGksRecordError,
+            match=re.escape(
+                "Assertion type must be one of ['PREDICTIVE', 'PROGNOSTIC', 'DIAGNOSTIC']"
+            ),
+        ):
+            CivicGksClinSigAssertion(aid117)
