@@ -12,7 +12,7 @@ from ga4gh.core import sha512t24u
 from ga4gh.core.models import ConceptMapping, MappableConcept
 from ga4gh.va_spec.base import (
     ConditionSet,
-    ClinicalVariantProposition,
+    GeneticContextVariantProposition,
     TherapyGroup,
 )
 from ga4gh.vrs.models import VrsType
@@ -32,6 +32,7 @@ from civicpy.exports.gks.constants import (
     TYPE_FIELD,
     CuriePrefix,
 )
+from civicpy.exports.gks.groups import get_group_concept_types
 
 
 def _canonical_json(value: Any) -> str:
@@ -64,7 +65,7 @@ class AlleleOriginQualifier(MappableConcept):
 
 # Object types supported by ``compute_identifier``.
 Identifiable: TypeAlias = (
-    ClinicalVariantProposition
+    GeneticContextVariantProposition
     | ConditionSet
     | TherapyGroup
     | AlleleOriginQualifier
@@ -96,7 +97,7 @@ def compute_identifier(gks_object: BaseModel) -> str:
     :raises IdentifierError: If the object is not a supported GKS model.
     :return: Computed identifier in the namespace for the object's GKS type.
     """
-    if isinstance(gks_object, ClinicalVariantProposition):
+    if isinstance(gks_object, GeneticContextVariantProposition):
         identifier_prefix = CuriePrefix.PROPOSITION
         member_field = None
     elif isinstance(gks_object, ConditionSet):
@@ -124,7 +125,7 @@ def compute_identifier(gks_object: BaseModel) -> str:
         serialized_object = gks_object.model_dump(mode="json", exclude_none=True)
         excluded_fields = (
             _NON_IDENTITY_PROPOSITION_FIELDS
-            if isinstance(gks_object, ClinicalVariantProposition)
+            if isinstance(gks_object, GeneticContextVariantProposition)
             else _COMMON_NON_IDENTITY_FIELDS
         )
         serialized_object = {
@@ -194,8 +195,13 @@ def _compute_nested_group_identifier(value: dict[str, Any]) -> str | None:
     if MEMBERSHIP_OPERATOR_FIELD not in value:
         return None
 
-    if CONDITIONS_FIELD in value:
-        return compute_identifier(ConditionSet.model_validate(value))
-    if THERAPIES_FIELD in value:
-        return compute_identifier(TherapyGroup.model_validate(value))
-    return None
+    if CONDITIONS_FIELD not in value:
+        return None
+
+    concept_types = get_group_concept_types(value)
+    group = (
+        TherapyGroup.model_validate(value)
+        if "Therapy" in concept_types
+        else ConditionSet.model_validate(value)
+    )
+    return compute_identifier(group)

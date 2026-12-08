@@ -1,21 +1,43 @@
+import json
+import tempfile
 from datetime import datetime
 from pathlib import Path
-import pytest
-from unittest.mock import patch
-from civicpy import cli, civic
-import tempfile
-import json
+from typing import Any
+from unittest.mock import Mock, patch
 
+import pytest
+
+from civicpy import civic, cli
 from civicpy.exports.civic_gks_writer import GksOutput
 
 
-def check_metadata(metadata: dict):
+def check_metadata(metadata: dict[str, Any]) -> None:
     """Check that metadata output is correct"""
-    assert set(metadata.keys()) == {"va_spec_python_version", "created_at"}
-    va_spec_python_version = metadata["va_spec_python_version"]
-    assert isinstance(va_spec_python_version, str) and va_spec_python_version
+    expected_keys = {
+        "implementationVersions",
+        "specificationVersions",
+        "createdAt",
+    }
+    assert set(metadata.keys()) == expected_keys
+    implementation_versions = metadata["implementationVersions"]
+    assert set(implementation_versions) == {
+        "VRSPython",
+        "CatVRSPython",
+        "VASpecPython",
+    }
+    assert all(
+        isinstance(version, str) and version
+        for version in implementation_versions.values()
+    )
 
-    created_at = metadata["created_at"]
+    specification_versions = metadata["specificationVersions"]
+    assert set(specification_versions) == {"GKMCore", "VRS", "CatVRS", "VASpec"}
+    assert all(
+        isinstance(version, str) and version
+        for version in specification_versions.values()
+    )
+
+    created_at = metadata["createdAt"]
     assert datetime.strptime(created_at, "%Y-%m-%d")
 
 
@@ -36,40 +58,59 @@ class TestCli(object):
 
     @patch("civicpy.civic.get_all_approvals_ready_for_clinvar_submission_for_org")
     @patch("civicpy.civic.get_assertion_by_id", wraps=civic.get_assertion_by_id)
-    def test_create_gks_json_assertions_found(
-        self, mock_assertion, mock_approvals, mocked_normalizer
+    def test_create_gks_exports_assertions_found(
+        self,
+        mock_assertion,
+        mock_clinvar_approvals,
+        mocked_normalizer: Mock,
     ):
-        """Test that CLI create_gks_json works as expected when assertions are ready for clinvar submission"""
-        mock_assertion.return_value = civic.get_assertion_by_id(6)
-        mock_approvals.return_value = [
+        """Test dereferenced CLI export for eligible Assertions."""
+        assertions = {
+            assertion_id: civic.get_assertion_by_id(assertion_id)
+            for assertion_id in (6, 202)
+        }
+        mock_assertion.side_effect = assertions.__getitem__
+        approvals = [
             civic.Approval(
                 type="approval",
-                id=1,
+                id=approval_id,
                 status="ACTIVE",
                 ready_for_clinvar_submission=True,
                 organization_id=1,
                 last_reviewed="2025-03-19T13:38:54Z",
-                assertion_id=6,
+                assertion_id=assertion_id,
+                clinvar_accession=("SCV000000001" if assertion_id == 6 else None),
                 partial=True,
             )
+            for approval_id, assertion_id in ((1, 6), (2, 202))
         ]
+        mock_clinvar_approvals.return_value = approvals
 
         with tempfile.NamedTemporaryFile("w+", suffix=".json", delete=True) as tmp_file:
             try:
-                cli.create_gks_json(["--organization-id", 1, "-o", Path(tmp_file.name)])
+                command = ["-o", Path(tmp_file.name)]
+                command[0:0] = [
+                    "--organization-id",
+                    1,
+                    "--submission-type",
+                    "oncogenicity",
+                ]
+                cli.create_gks_json(command)
             except SystemExit as e:
                 assert e.code == 0
 
             with open(tmp_file.name, "r") as f:
                 gks_output = json.load(f)
-                assert set(gks_output.keys()) == set(GksOutput.model_fields.keys())
-
-                assert len(gks_output["gks_records"]) == 1
-                assert gks_output["gks_records"][0]["id"] == "civic.aid:6"
+                expected_json_keys = {
+                    field.alias or field_name
+                    for field_name, field in GksOutput.model_fields.items()
+                }
+                assert set(gks_output) == expected_json_keys
                 check_metadata(gks_output["metadata"])
-
-                assert gks_output["failed_assertion_ids"] == []
-                assert gks_output["errors"] == []
+                assert gks_output["failedAssertionIds"] == [6]
+                assert [record["id"] for record in gks_output["gksRecords"]] == [
+                    "civic.aid:202"
+                ]
 
     @patch("civicpy.civic.get_all_approvals_ready_for_clinvar_submission_for_org")
     def test_create_gks_json_assertions_not_valid(
@@ -107,15 +148,14 @@ class TestCli(object):
 
             with open(tmp_file.name, "r") as f:
                 gks_output = json.load(f)
-                assert set(gks_output.keys()) == set(GksOutput.model_fields.keys())
-
-                assert len(gks_output["gks_records"]) == 1
                 check_metadata(gks_output["metadata"])
-
-                assert gks_output["failed_assertion_ids"] == [4]
+                assert [record["id"] for record in gks_output["gksRecords"]] == [
+                    "civic.aid:6"
+                ]
+                assert gks_output["failedAssertionIds"] == [4]
                 assert gks_output["errors"] == [
                     {
-                        "assertion_id": 4,
+                        "assertionId": 4,
                         "message": "Assertion is not valid for GKS JSON. See logs for more details.",
                     }
                 ]
@@ -146,7 +186,4 @@ class TestCli(object):
             assert e.code == 0
 
         assert not output_file.exists()
-        assert (
-            "No assertions ready for submission to ClinVar found for organization 1"
-            in caplog.text
-        )
+        assert "No eligible Assertions found for GKS export" in caplog.text
