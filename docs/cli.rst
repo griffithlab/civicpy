@@ -16,8 +16,8 @@ Annotating a VCF with data from CIViC Variants
 
 .. program-output:: civicpy annotate-vcf -h
 
-Creating a GKS JSON file to submit to ClinVar
----------------------------------------------
+Create dereferenced GKS JSON for ClinVar
+----------------------------------------
 
 GKS export uses the Variation Normalizer REST service at
 ``http://127.0.0.1:8000/variation`` by default. Set the endpoint before running the
