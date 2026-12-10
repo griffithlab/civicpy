@@ -1,4 +1,5 @@
 import pytest
+from unittest.mock import patch
 from civicpy import civic
 from civicpy.civic import CoordinateQuery
 import logging
@@ -1179,6 +1180,114 @@ class TestCoordinateSearch(object):
         assert "Unexpected ref `-` in coordinate query. Did you mean `None`?" in str(
             context.value
         )
+
+
+# (build, start, stop, ref, alt, expected_hgvs) on chromosome 3. One allele has
+# one nucleotide and the other allele has more than one nucleotide.
+ASYMMETRIC_DELINS_QUERIES = [
+    ("GRCh38", 1000, 1000, "C", "AA", "NC_000003.12:g.1000delinsAA"),
+    ("GRCh38", 1000, 1002, "CGT", "A", "NC_000003.12:g.1000_1002delinsA"),
+    ("NCBI36", 1000, 1000, "C", "AA", "NC_000003.10:g.1000delinsAA"),
+    ("NCBI36", 1000, 1002, "CGT", "A", "NC_000003.10:g.1000_1002delinsA"),
+]
+ASYMMETRIC_DELINS_IDS = [
+    "grch38_ref1_alt2",
+    "grch38_ref3_alt1",
+    "ncbi36_ref1_alt2",
+    "ncbi36_ref3_alt1",
+]
+
+
+class TestNonGRCh37ExactSearchHgvs(object):
+    """Offline tests for the HGVS expression that exact GRCh38/NCBI36 coordinate
+    search sends to the Allele Registry.
+
+    The CoordinateQuery field order is (chr, start, stop, alt, ref, ...), so these
+    tests give ``ref`` and ``alt`` as keyword arguments.
+    """
+
+    @pytest.mark.parametrize(
+        "ref,alt,expected",
+        [
+            pytest.param(None, None, None, id="no_alleles"),
+            pytest.param("", "", None, id="empty_alleles"),
+            pytest.param("C", None, "deletion", id="deletion_alt_none"),
+            pytest.param("CGT", "", "deletion", id="deletion_alt_empty"),
+            pytest.param(None, "G", "insertion", id="insertion_ref_none"),
+            pytest.param("", "GA", "insertion", id="insertion_ref_empty"),
+            pytest.param("T", "A", "substitution", id="snv"),
+            pytest.param("TT", "AC", "indel", id="delins_symmetric"),
+            pytest.param("C", "AA", "indel", id="delins_ref1_alt2"),
+            pytest.param("CGT", "A", "indel", id="delins_ref3_alt1"),
+        ],
+    )
+    def test_variant_type(self, ref, alt, expected):
+        query = CoordinateQuery(
+            chr="3", start=1000, stop=1000, ref=ref, alt=alt, build="GRCh38"
+        )
+        assert civic._variant_type(query) == expected
+
+    @pytest.mark.parametrize(
+        "build,start,stop,ref,alt,expected_hgvs",
+        ASYMMETRIC_DELINS_QUERIES
+        + [
+            ("GRCh38", 1000, 1000, "A", "T", "NC_000003.12:g.1000A>T"),
+            ("GRCh38", 1000, 1001, "AC", "TT", "NC_000003.12:g.1000_1001delinsTT"),
+            ("GRCh38", 1000, 1001, None, "G", "NC_000003.12:g.1000_1001insG"),
+            ("GRCh38", 1000, 1000, "C", None, "NC_000003.12:g.1000del"),
+            ("GRCh38", 1000, 1002, "CGT", None, "NC_000003.12:g.1000_1002del"),
+            ("GRCh38", 1000, 1000, None, None, None),
+        ],
+        ids=ASYMMETRIC_DELINS_IDS
+        + [
+            "snv",
+            "delins_symmetric",
+            "insertion",
+            "deletion_1nt",
+            "deletion_3nt",
+            "no_alleles",
+        ],
+    )
+    def test_construct_hgvs_for_coordinate_query(
+        self, build, start, stop, ref, alt, expected_hgvs
+    ):
+        query = CoordinateQuery(
+            chr="3", start=start, stop=stop, ref=ref, alt=alt, build=build
+        )
+        assert civic._construct_hgvs_for_coordinate_query(query) == expected_hgvs
+
+    @pytest.mark.parametrize(
+        "build,start,stop,ref,alt,expected_hgvs",
+        ASYMMETRIC_DELINS_QUERIES,
+        ids=ASYMMETRIC_DELINS_IDS,
+    )
+    def test_exact_search_queries_allele_registry_for_asymmetric_delins(
+        self, build, start, stop, ref, alt, expected_hgvs
+    ):
+        query = CoordinateQuery(
+            chr="3", start=start, stop=stop, ref=ref, alt=alt, build=build
+        )
+        matches = [object()]
+        with (
+            patch("civicpy.civic.get_all_variants") as mock_get_all_variants,
+            patch("civicpy.civic.requests.Session") as mock_session_cls,
+            patch(
+                "civicpy.civic.search_variants_by_allele_registry_id",
+                return_value=matches,
+            ) as mock_search_by_caid,
+        ):
+            mock_session = mock_session_cls.return_value
+            mock_session.get.return_value.json.return_value = {
+                "@id": "http://reg.genome.network/allele/CA0000001"
+            }
+            result = civic.search_variants_by_coordinates(query, search_mode="exact")
+
+        mock_get_all_variants.assert_called_once_with()
+        mock_session.get.assert_called_once_with(
+            url=civic._allele_registry_url(), params={"hgvs": expected_hgvs}
+        )
+        mock_search_by_caid.assert_called_once_with("CA0000001")
+        assert result is matches
 
 
 # warning logging tests

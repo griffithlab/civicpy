@@ -3515,10 +3515,11 @@ def _variant_type(coordinate_query):
         return "insertion"
     elif len(coordinate_query.ref) == 1 and len(coordinate_query.alt) == 1:
         return "substitution"
-    elif len(coordinate_query.ref) > 1 and len(coordinate_query.alt) > 1:
-        return "indel"
     else:
-        return None
+        # Both alleles are non-empty and at least one is longer than one
+        # nucleotide (e.g. C>AA, CGT>A, TT>AC). HGVS describes all of these
+        # as delins.
+        return "indel"
 
 
 def _refseq_sequence_b36(chromosome):
