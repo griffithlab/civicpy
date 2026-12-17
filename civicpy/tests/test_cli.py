@@ -64,7 +64,7 @@ class TestCli(object):
         mock_clinvar_approvals,
         mocked_normalizer: Mock,
     ):
-        """Test dereferenced CLI export for eligible Assertions."""
+        """Test native JSON export via the CLI for eligible Assertions."""
         assertions = {
             assertion_id: civic.get_assertion_by_id(assertion_id)
             for assertion_id in (6, 202)

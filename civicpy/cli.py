@@ -96,7 +96,7 @@ def create_vcf(vcf_file_path, include_status):
     "-o",
     "--output-json",
     required=True,
-    help="The output file path to write the dereferenced GKS JSON to.",
+    help="Path to the output JSON file.",
     type=click.Path(
         exists=False,
         readable=True,
@@ -109,14 +109,14 @@ def create_gks_json(
     submission_type: str,
     output_json: Path,
 ) -> None:
-    """Export ClinVar-ready Assertions as dereferenced GKS JSON.
+    """Export ClinVar-ready Assertions as native JSON (with fully expanded objects).
 
     Selects Assertions that the specified CIViC organization approved and marked
     ready for ClinVar submission. Supports simple molecular profiles and diagnostic,
     prognostic, predictive, or oncogenic Assertions. The ClinVar Submission API
     accepts one submission type per request, so ``submission_type`` limits the
-    dereferenced output to either clinical impact (diagnostic, prognostic, and
-    predictive) or oncogenicity Assertions.
+    output to either clinical impact (diagnostic, prognostic, and predictive)
+    or oncogenicity Assertions.
 
     The Variation Normalizer REST service defaults to
     ``http://127.0.0.1:8000/variation``. Set

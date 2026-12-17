@@ -1,9 +1,10 @@
-"""Define data shared by dereferenced and bundled CIViC GKM outputs.
+"""Define the record type, metadata, and errors for native JSON and Bundle exports.
 
-This module owns the common record type, metadata, and error models. It does not
-construct bundle references or write files; those responsibilities belong to
-:mod:`civicpy.exports.gks.bundle` and
-:mod:`civicpy.exports.civic_gks_writer`, respectively.
+Native JSON includes fully expanded objects in each record. A GKS Bundle
+stores shared objects once and links to them by reference.
+
+See :mod:`civicpy.exports.civic_gks_writer` for native JSON output and
+:mod:`civicpy.exports.gks.bundle` for bundle references.
 """
 
 from importlib.metadata import PackageNotFoundError, version

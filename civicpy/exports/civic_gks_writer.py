@@ -1,4 +1,4 @@
-"""Write dereferenced CIViC GKS assertions to JSON."""
+"""Write CIViC GKS Assertions as native JSON (with fully expanded objects)."""
 
 import datetime
 import json
@@ -26,7 +26,7 @@ def _serialize_json_default(value: Any) -> str:
 
 
 class GksOutput(GkmModel):
-    """Dereferenced export with each assertion's related objects inline."""
+    """JSON export with related objects stored in each Assertion record."""
 
     gks_records: list[GkmRecord]
     metadata: GkmOutputMetadata
@@ -35,7 +35,7 @@ class GksOutput(GkmModel):
 
 
 class CivicGksWriter:
-    """Write validated CIViC GKS assertions to a JSON document."""
+    """Write validated GKS Assertions as native JSON (with fully expanded objects)."""
 
     def __init__(
         self,
@@ -43,7 +43,7 @@ class CivicGksWriter:
         gks_records: list[GkmRecord],
         errors: list[GkmAssertionError] | None = None,
     ) -> None:
-        """Write CIViC GKS Statements to a dereferenced JSON file.
+        """Write one JSON file with each Statement and its related objects.
 
         :param filepath: Destination JSON filepath.
         :param gks_records: VA-Spec GKS Statements translated from CIViC

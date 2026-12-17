@@ -14,8 +14,16 @@ and :mod:`civic_vcf_record` modules in the civicpy.exports namespace::
 CIViCpy can also export CIViC Assertions as Global Alliance for Genomics and
 Health (GA4GH) Genomic Knowledge Standards (GKS) JSON. The
 :mod:`civic_gks_record` module builds GKS records, while
-:mod:`civic_gks_writer` writes dereferenced GKS JSON or referenced GKS Bundle
-JSON::
+:mod:`civic_gks_writer` writes them as **native JSON** (with fully expanded
+objects). This format works well for a single record or a small set.
+
+The Genomic Knowledge Model (GKM) also defines **GKS Bundle**, a compact
+JSON format that stores shared objects once and links to them by reference.
+
+See the `GKM Starter Kit <https://ga4gh.github.io/gkm-starter-kit/latest/data/>`_
+to learn more about native JSON and bundles and see examples of both formats.
+
+Import the writer and record classes for native JSON exports::
 
     >>>from civicpy.exports.civic_gks_writer import CivicGksWriter
     >>>from civicpy.exports.civic_gks_record import CivicGksClinSigAssertion, CivicGksOncogenicAssertion
@@ -223,8 +231,7 @@ Use :class:`civicpy.exports.civic_gks_writer.CivicGksWriter` to write
 :class:`civicpy.exports.civic_gks_record.CivicGksClinSigAssertion` and
 :class:`civicpy.exports.civic_gks_record.CivicGksOncogenicAssertion` records.
 
-
-Write dereferenced GKS JSON for ClinVar::
+Export ClinVar-ready Assertions as GKS JSON::
 
     civicpy create-gks-json --organization-id 1 --submission-type clinical_impact -o civic-gks.json
 
