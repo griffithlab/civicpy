@@ -1,4 +1,4 @@
-"""Tests for native JSON and GKM Bundle exports."""
+"""Test the CIViC GKM Bundle schema."""
 
 from ga4gh.cat_vrs.models import CategoricalVariant
 from ga4gh.core.models import MappableConcept
@@ -130,6 +130,7 @@ class TestCivicGkmBundleOutput:
         definition_references: set[str] = set()
 
         def collect_definition_references(value: object) -> None:
+            """Collect local definition names referenced anywhere in the schema."""
             if isinstance(value, dict):
                 reference = value.get("$ref")
                 if isinstance(reference, str) and reference.startswith("#/$defs/"):
@@ -160,6 +161,7 @@ class TestCivicGkmBundleOutput:
         external_references: set[str] = set()
 
         def collect_external_references(value: object) -> None:
+            """Collect GA4GH schema URLs referenced anywhere in the schema."""
             if isinstance(value, dict):
                 reference = value.get("$ref")
                 if isinstance(reference, str) and reference.startswith(

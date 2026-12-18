@@ -1044,6 +1044,7 @@ class _CivicGksEvidenceAssertionMixin:
 
         :param record: CIViC assertion or evidence item.
         :return: Mapped allele origin qualifier.
+        :raises KeyError: If the variant origin has no allele origin mapping.
         """
         variant_origin = record.variant_origin
 

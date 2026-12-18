@@ -160,8 +160,11 @@ def create_gkm_bundle_schema() -> None:
 
     The schema describes the keyed bundle collections, their identifier patterns,
     and the concrete VRS, Cat-VRS, and VA-Spec models accepted in each collection.
-    It is written to the current directory using a filename derived from the
-    bundle format name and version.
+    The command creates or overwrites the schema file in the current directory.
+    The filename includes the bundle format name and version.
+
+    \f
+    :raises OSError: If the schema file cannot be opened or written.
     """
     output_json = Path(BUNDLE_SCHEMA_FILENAME)
     with output_json.open("w", encoding="utf-8") as write_file:

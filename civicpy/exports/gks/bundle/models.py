@@ -70,7 +70,12 @@ CIVIC_KNOWLEDGE_MODEL_URL = "https://civic.readthedocs.io/en/latest/model.html"
 def _external_gkm_schema(
     *models: type[BaseModel], concept_type: str | None = None
 ) -> WithJsonSchema:
-    """Describe a value using canonical upstream GKM schema references."""
+    """Describe a value using canonical upstream GKM schema references.
+
+    :param models: One or more allowed models with a ``schema_id()`` method.
+    :param concept_type: If supplied, require this value for ``conceptType``.
+    :return: A schema annotation that accepts any of the referenced models.
+    """
     references = [{"$ref": model.schema_id()} for model in models]
     schema: dict[str, Any] = (
         references[0] if len(references) == 1 else {"anyOf": references}
@@ -290,7 +295,11 @@ def _closed_collection_schema(collection: Collection) -> dict[str, Any]:
 
 
 def _variant_representations_schema() -> WithJsonSchema:
-    """Describe the named coordinate levels containing VRS representations."""
+    """Describe the named coordinate levels containing VRS representations.
+
+    :return: A schema annotation allowing only the defined levels and a
+        ``Coding`` entry for unsupported variants.
+    """
     representation_collection = {
         "type": "object",
         "additionalProperties": {
@@ -337,6 +346,7 @@ def _count_variant_representation_types(
 
     :param variants: Variant representations keyed by CIViC variant ID.
     :return: Counts keyed by representation object type.
+    :raises KeyError: If a VRS variation lacks a type.
     """
     type_counts: Counter[str] = Counter()
     unsupported_field = VariantRepresentation.UNSUPPORTED.value
@@ -386,8 +396,12 @@ class Statistics(GkmModel):
     ) -> "Statistics":
         """Calculate statistics from the bundle's root collections.
 
+        The variant total counts representation keys across all variants.
+        Its type breakdown counts individual VRS objects and unsupported codings.
+
         :param collections: Bundle objects grouped by root collection.
         :return: Collection totals and applicable concrete-type breakdowns.
+        :raises KeyError: If a variation, location, or proposition lacks a type.
         """
         statistics: dict[str, CollectionStatistics] = {}
         for collection, objects in collections.items():

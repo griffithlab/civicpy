@@ -1,3 +1,5 @@
+"""Test CIViCpy command-line workflows."""
+
 import json
 import tempfile
 from datetime import datetime
@@ -48,6 +50,8 @@ def check_metadata(metadata: dict[str, Any]) -> None:
 
 
 class TestCli(object):
+    """Test cache and export commands."""
+
     def test_create_gkm_bundle_schema(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
