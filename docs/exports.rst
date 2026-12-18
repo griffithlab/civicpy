@@ -14,16 +14,14 @@ and :mod:`civic_vcf_record` modules in the civicpy.exports namespace::
 CIViCpy can also export CIViC Assertions as Global Alliance for Genomics and
 Health (GA4GH) Genomic Knowledge Standards (GKS) JSON. The
 :mod:`civic_gks_record` module builds GKS records, while
-:mod:`civic_gks_writer` writes them as **native JSON** (with fully expanded
-objects). This format works well for a single record or a small set.
-
-The Genomic Knowledge Model (GKM) also defines **GKM Bundle**, a compact
-JSON format that stores shared objects once and links to them by reference.
+:mod:`civic_gks_writer` writes them in two formats. **Native JSON** includes
+the full objects in each record. A **GKM Bundle** stores shared objects once
+and links to them with JSON Pointers.
 
 See the `GKM Starter Kit <https://ga4gh.github.io/gkm-starter-kit/latest/data/>`_
-to learn more about native JSON and bundles and see examples of both formats.
+for examples of both formats.
 
-Import the writer and record classes for native JSON exports::
+Import the writer and record classes for both formats::
 
     >>>from civicpy.exports.civic_gks_writer import CivicGksWriter
     >>>from civicpy.exports.civic_gks_record import CivicGksClinSigAssertion, CivicGksOncogenicAssertion
@@ -245,17 +243,35 @@ Exporting Assertions
    Python callers may instead pass a custom ``VariationNormalizerDataProxy`` backed
    by the VICC Variation Normalizer Python API.
 
-Export ClinVar-ready Assertions as GKS JSON::
+ClinVar requires records submitted under the same assertion criteria to
+share a submission type. Export one Native JSON file per submission type. Use
+``clinical_impact`` for diagnostic, prognostic, and predictive Assertions
+and ``oncogenicity`` for oncogenic Assertions::
 
     civicpy create-gks-json --organization-id 1 --submission-type clinical_impact -o civic-gks.json
+    civicpy create-gks-json --organization-id 1 --submission-type oncogenicity -o civic-oncogenicity.json
 
-An export can succeed even if it skips some Assertions. Check
-``failedAssertionIds`` to see which Assertions were skipped and ``errors``
-to find out why.
+Export accepted clinical significance and oncogenicity Assertions and their
+accepted Approvals as a GKM Bundle. By default, the export includes Assertions
+without Approvals and those that are not ready for ClinVar.
+Add ``--organization-id`` to limit the export to one organization's Approvals
+and the Assertions it approved::
 
-Use :class:`civicpy.exports.civic_gks_writer.CivicGksWriter` to write
-:class:`civicpy.exports.civic_gks_record.CivicGksClinSigAssertion` and
-:class:`civicpy.exports.civic_gks_record.CivicGksOncogenicAssertion` records.
+    civicpy create-gkm-bundle -o civic-gkm-bundle.json
+
+An export can succeed even if it skips some Assertions. Both formats list
+their IDs in ``failedAssertionIds``. Native JSON also includes the reasons in
+``errors``. If no Assertions qualify, the CLI logs a warning and writes no file.
+
+In Python, pass :class:`civicpy.exports.civic_gks_record.CivicGksClinSigAssertion`
+and :class:`civicpy.exports.civic_gks_record.CivicGksOncogenicAssertion` records
+to :class:`civicpy.exports.civic_gks_writer.CivicGksWriter`. The writer uses
+Native JSON by default. Pass ``bundle=True`` to write a GKM Bundle::
+
+    from pathlib import Path
+
+    CivicGksWriter(Path("civic-gks.json"), records)
+    CivicGksWriter(Path("civic-gkm-bundle.json"), records, bundle=True)
 
 To check whether an Assertion can be transformed into a
 ``CivicGksClinSigAssertion`` or ``CivicGksOncogenicAssertion``, call
@@ -266,10 +282,18 @@ What's in a GKM Bundle
 
 A GKM Bundle organizes CIViC data into collections in a single JSON file.
 When several Statements share a variant, gene, source, or proposition, the
-bundle stores it once. Each Statement links to the same entry.
+bundle stores it once. Each Statement links to the same entry with a JSON
+Pointer. For example, ``#/molecularProfile/civic.mpid:33`` points to
+``bundle["molecularProfile"]["civic.mpid:33"]``.
+
+Each Approval's contribution includes its organization's ClinVar accession
+when available. The Statement uses ``clinvarAccession`` for one accession and
+``clinvarAccessions`` for multiple distinct accessions.
 
 CIViCpy keeps existing identifiers and generates stable identifiers for shared
 objects that lack one, such as propositions and therapy groups.
+If an identifier has conflicting representations, CIViCpy keeps the first
+in Statement ID order and logs a warning.
 
 In this example, Assertion ``civic.aid:6`` links to Evidence Item
 ``civic.eid:2997`` through ``hasEvidenceItems``. Each Statement's
@@ -326,7 +350,8 @@ Each CIViC variant groups its protein, coding, and genomic representations.
 If a variant cannot be represented in VRS, the bundle keeps its original
 identifier and label under ``unsupported``.
 
-The bundle's ``metadata`` identifies the format and version.
+The bundle format is experimental. Check ``metadata.bundleFormatVersion``
+when reading a bundle.
 ``statistics.collections`` summarizes the contents of each collection.
 
 For a description of each collection, generate the GKM Bundle JSON Schema::
@@ -334,7 +359,9 @@ For a description of each collection, generate the GKM Bundle JSON Schema::
     civicpy create-gkm-bundle-schema
 
 CIViCpy saves ``civic-gkm-bundle-v<bundle-format-version>.schema.json``
-in the current directory.
+in the current directory. Generating the schema requires neither a CIViC
+query nor the Variation Normalizer. Validation may require network access
+to resolve references to upstream schemas.
 
 CivicGksClinSigAssertion
 ~~~~~~~~~~~~~~~~~~~~~~~~

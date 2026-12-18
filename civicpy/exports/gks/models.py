@@ -1,9 +1,9 @@
-"""Define the record type, metadata, and errors for native JSON and Bundle exports.
+"""Define records, metadata, and errors for Native JSON and GKM Bundle exports.
 
-Native JSON includes fully expanded objects in each record. A GKM Bundle
-stores shared objects once and links to them by reference.
+Both export formats use these models: Native JSON (with fully expanded objects
+in each record) and GKM Bundle (with JSON Pointers to shared objects).
 
-See :mod:`civicpy.exports.civic_gks_writer` for native JSON output and
+See :mod:`civicpy.exports.civic_gks_writer` for Native JSON output and
 :mod:`civicpy.exports.gks.bundle` for bundle references.
 """
 
