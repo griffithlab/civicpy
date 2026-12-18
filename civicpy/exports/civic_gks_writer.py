@@ -1,4 +1,11 @@
-"""Write CIViC GKS Assertions as native JSON (with fully expanded objects)."""
+"""Write CIViC GKS assertions as Native JSON (with fully expanded objects) or
+a GKM Bundle (with JSON Pointers to shared objects).
+
+This module defines the Native JSON output model and writes both formats.
+It delegates GKM Bundle construction to
+:mod:`civicpy.exports.gks.bundle.builder` and uses the bundle models from
+:mod:`civicpy.exports.gks.bundle.models`.
+"""
 
 import datetime
 import json
@@ -11,6 +18,7 @@ from civicpy.exports.gks.models import (
     GkmOutputMetadata,
     GkmRecord,
 )
+from civicpy.exports.gks.bundle import GkmBundle, build_gkm_bundle
 
 
 def _serialize_json_default(value: Any) -> str:
@@ -26,7 +34,7 @@ def _serialize_json_default(value: Any) -> str:
 
 
 class GksOutput(GkmModel):
-    """JSON export with related objects stored in each Assertion record."""
+    """Native JSON export (with fully expanded objects in each Assertion)."""
 
     gks_records: list[GkmRecord]
     metadata: GkmOutputMetadata
@@ -35,20 +43,28 @@ class GksOutput(GkmModel):
 
 
 class CivicGksWriter:
-    """Write validated GKS Assertions as native JSON (with fully expanded objects)."""
+    """Write validated CIViC GKS assertions to a JSON document.
+
+    ``bundle=False`` (the default) writes Native JSON (with fully expanded
+    objects in each Assertion). ``bundle=True`` writes a GKM Bundle (with
+    JSON Pointers to shared objects in keyed collections).
+    """
 
     def __init__(
         self,
         filepath: Path,
         gks_records: list[GkmRecord],
         errors: list[GkmAssertionError] | None = None,
+        bundle: bool = False,
     ) -> None:
-        """Write one JSON file with each Statement and its related objects.
+        """Write CIViC GKS Statements as Native JSON (with fully expanded
+        objects) or a GKM Bundle (with JSON Pointers to shared objects).
 
         :param filepath: Destination JSON filepath.
         :param gks_records: VA-Spec GKS Statements translated from CIViC
             Assertions.
         :param errors: Assertions that could not be represented in the export.
+        :param bundle: Write a GKM Bundle if ``True`` or Native JSON by default.
         :raises ValueError: If ``filepath`` does not use the ``.json`` suffix.
         """
         if filepath.suffix.lower() != ".json":
@@ -61,18 +77,24 @@ class CivicGksWriter:
         )
         export_errors = errors or []
 
-        output = GksOutput(
-            gks_records=gks_records,
-            metadata=metadata,
-            failed_assertion_ids=[error.assertion_id for error in export_errors],
-            errors=export_errors,
-        )
+        if bundle:
+            output: GkmBundle | GksOutput = build_gkm_bundle(
+                gks_records, metadata, export_errors
+            )
+        else:
+            output = GksOutput(
+                gks_records=gks_records,
+                metadata=metadata,
+                failed_assertion_ids=[error.assertion_id for error in export_errors],
+                errors=export_errors,
+            )
 
         with filepath.open("w", encoding="utf-8") as write_file:
             json.dump(
                 output.model_dump(
                     by_alias=True,
                     exclude_none=True,
+                    serialize_as_any=bundle,
                 ),
                 write_file,
                 indent=2,

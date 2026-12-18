@@ -1,13 +1,23 @@
 """Test the CIViC GKM Bundle schema."""
 
+from datetime import date
+from unittest.mock import Mock
+
+import pytest
 from ga4gh.cat_vrs.models import CategoricalVariant
 from ga4gh.core.models import MappableConcept
 from ga4gh.va_spec.base import Statement
 from ga4gh.va_spec.ccv_2022 import VariantOncogenicityStatement
 from ga4gh.vrs.models import Allele, SequenceReference
+from pydantic import ValidationError
 
-from civicpy.exports.gks.models import GkmOutputMetadata
-from civicpy.exports.gks.bundle import GkmBundle
+from civicpy import civic
+from civicpy.exports.civic_gks_record import create_gks_record_from_assertion
+from civicpy.exports.gks.models import (
+    GkmAssertionError,
+    GkmOutputMetadata,
+)
+from civicpy.exports.gks.bundle import GkmBundle, build_gkm_bundle
 from civicpy.exports.gks.bundle.models import (
     _COLLECTION_DESCRIPTIONS,
     _COLLECTION_KEY_DESCRIPTIONS,
@@ -214,3 +224,420 @@ class TestCivicGkmBundleOutput:
             VariantRepresentation
         )
         assert all(_VARIANT_REPRESENTATION_DESCRIPTIONS.values())
+
+    def test_builds_empty_bundle_with_errors(self) -> None:
+        """Retain errors and zero counts when no Statements are available."""
+        error = GkmAssertionError(
+            assertion_id=1,
+            message="Unsupported value: #/this/is/not/a/bundle/reference",
+        )
+
+        bundle = build_gkm_bundle(
+            [],
+            GkmOutputMetadata(created_at="2026-08-03"),
+            [error],
+        )
+
+        assert bundle.failed_assertion_ids == [1]
+        assert all(
+            statistics.count == 0
+            for statistics in bundle.metadata.statistics.collections.values()
+        )
+
+    def test_builds_with_default_metadata_and_errors(self) -> None:
+        """Provide convenient defaults for optional bundle context."""
+        bundle = build_gkm_bundle([])
+
+        assert bundle.metadata.created_at == date.today().isoformat()
+        assert bundle.failed_assertion_ids == []
+
+    def test_builds_real_assertions_across_bundle_collections(
+        self, mocked_normalizer: Mock
+    ) -> None:
+        """Exercise conversion and bundle extraction without a full JSON snapshot."""
+        records = [
+            create_gks_record_from_assertion(civic.get_assertion_by_id(assertion_id))
+            for assertion_id in (6, 202)
+        ]
+
+        bundle = build_gkm_bundle(records)
+
+        assert set(bundle.assertion) == {"civic.aid:6", "civic.aid:202"}
+        assert bundle.evidence
+        assert bundle.molecularProfile
+        assert bundle.variant
+        assert bundle.feature
+        assert bundle.disease
+        assert bundle.source
+        assert bundle.method
+        assert bundle.proposition
+
+        statements = [*bundle.assertion.values(), *bundle.evidence.values()]
+        assert all(
+            statement["proposition"].startswith("#/proposition/")
+            for statement in statements
+        )
+        assert all(
+            constraint["allele"].startswith("#/variant/")
+            for profile in bundle.molecularProfile.values()
+            for constraint in profile.get("constraints", [])
+        )
+
+        statistics = bundle.metadata.statistics.collections
+        for collection_name in (
+            "assertion",
+            "evidence",
+            "molecularProfile",
+            "feature",
+            "disease",
+            "source",
+            "method",
+            "proposition",
+        ):
+            assert statistics[collection_name].count == len(
+                getattr(bundle, collection_name)
+            )
+
+    def test_duplicate_object_retains_first_without_orphans(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        first_record = Mock()
+        first_record.model_dump.return_value = {
+            "id": "civic.aid:1",
+            "type": "Statement",
+            "subject": {
+                "id": "civic.mpid:1",
+                "type": "CategoricalVariant",
+                "mappings": [{"coding": {"id": "civic.vid:1"}}],
+                "constraints": [{"allele": {"id": "ga4gh:VA.first", "type": "Allele"}}],
+            },
+        }
+        second_record = Mock()
+        second_record.model_dump.return_value = {
+            "id": "civic.aid:2",
+            "type": "Statement",
+            "subject": {
+                "id": "civic.mpid:1",
+                "type": "CategoricalVariant",
+                "mappings": [{"coding": {"id": "civic.vid:1"}}],
+                "constraints": [
+                    {"allele": {"id": "ga4gh:VA.discarded", "type": "Allele"}}
+                ],
+            },
+        }
+
+        bundle = build_gkm_bundle(
+            [second_record, first_record],
+            GkmOutputMetadata(created_at="2026-08-03"),
+            [],
+        )
+
+        assert set(bundle.molecularProfile) == {"civic.mpid:1"}
+        assert set(bundle.variant) == {"civic.vid:1"}
+        assert "retaining the first bundle object" in caplog.text
+
+    def test_keys_vrs_variant_by_civic_vid(self) -> None:
+        """Store one defining VRS object per VID and preserve other members."""
+        record = Mock()
+        record.model_dump.return_value = {
+            "id": "civic.aid:1",
+            "type": "Statement",
+            "subject": {
+                "id": "civic.mpid:1",
+                "type": "CategoricalVariant",
+                "mappings": [{"coding": {"id": "civic.vid:42"}}],
+                "constraints": [
+                    {
+                        "allele": {
+                            "id": "ga4gh:VA.allele",
+                            "type": "Allele",
+                        }
+                    }
+                ],
+                "members": [
+                    {
+                        "id": "ga4gh:VA.member",
+                        "type": "Allele",
+                        "expressions": [{"syntax": "hgvs.c", "value": "c.1T>C"}],
+                    },
+                    {
+                        "id": "ga4gh:VA.allele",
+                        "type": "Allele",
+                        "expressions": [{"syntax": "hgvs.p", "value": "p.V1A"}],
+                    },
+                ],
+            },
+        }
+
+        bundle = build_gkm_bundle(
+            [record],
+            GkmOutputMetadata(created_at="2026-08-03"),
+            [],
+        )
+
+        assert bundle.variant == {
+            "civic.vid:42": {
+                "protein": {
+                    "ga4gh:VA.allele": {
+                        "id": "ga4gh:VA.allele",
+                        "type": "Allele",
+                    }
+                },
+                "coding": {
+                    "ga4gh:VA.member": {
+                        "id": "ga4gh:VA.member",
+                        "type": "Allele",
+                        "expressions": [{"syntax": "hgvs.c", "value": "c.1T>C"}],
+                    }
+                },
+            }
+        }
+        assert bundle.molecularProfile["civic.mpid:1"]["constraints"] == [
+            {"allele": "#/variant/civic.vid:42/protein/ga4gh:VA.allele"}
+        ]
+        assert bundle.molecularProfile["civic.mpid:1"]["members"] == [
+            "#/variant/civic.vid:42/coding/ga4gh:VA.member",
+            "#/variant/civic.vid:42/protein/ga4gh:VA.allele",
+        ]
+        assert bundle.metadata.statistics.collections["variant"].types == {"Allele": 2}
+
+    def test_preserves_molecular_profile_concept_mapping(self) -> None:
+        """Do not link a profile's own mapping back to the profile object."""
+        record = Mock()
+        record.model_dump.return_value = {
+            "id": "civic.aid:1",
+            "type": "Statement",
+            "subject": {
+                "id": "civic.mpid:33",
+                "type": "CategoricalVariant",
+                "mappings": [
+                    {
+                        "coding": {
+                            "id": "civic.mpid:33",
+                            "code": "33",
+                            "system": "https://civicdb.org/links/molecular_profile/",
+                        },
+                        "relation": "exactMatch",
+                    }
+                ],
+            },
+        }
+
+        bundle = build_gkm_bundle(
+            [record],
+            GkmOutputMetadata(created_at="2026-08-03"),
+            [],
+        )
+
+        assert bundle.molecularProfile["civic.mpid:33"]["mappings"] == [
+            {
+                "coding": {
+                    "id": "civic.mpid:33",
+                    "code": "33",
+                    "system": "https://civicdb.org/links/molecular_profile/",
+                },
+                "relation": "exactMatch",
+            }
+        ]
+
+    def test_represents_non_vrs_variant_as_coding(self) -> None:
+        """Keep CIViC variants without VRS representations as Coding."""
+        record = Mock()
+        record.model_dump.return_value = {
+            "id": "civic.aid:1",
+            "type": "Statement",
+            "subject": {
+                "id": "civic.mpid:1937",
+                "type": "CategoricalVariant",
+                "mappings": [
+                    {
+                        "coding": {
+                            "id": "civic.vid:2061",
+                            "code": "2061",
+                            "name": "Gain-of-Function",
+                            "system": "https://civicdb.org/links/variant/",
+                            "extensions": [
+                                {
+                                    "name": "subtype",
+                                    "value": "gene_variant",
+                                }
+                            ],
+                        },
+                        "relation": "exactMatch",
+                    }
+                ],
+                "extensions": [
+                    {
+                        "name": "categoricalVariationType",
+                        "value": "Undefined",
+                    }
+                ],
+            },
+        }
+
+        bundle = build_gkm_bundle(
+            [record],
+            GkmOutputMetadata(created_at="2026-08-03"),
+            [],
+        )
+
+        assert bundle.variant == {
+            "civic.vid:2061": {
+                "unsupported": {
+                    "id": "civic.vid:2061",
+                    "code": "2061",
+                    "name": "Gain-of-Function",
+                    "system": "https://civicdb.org/links/variant/",
+                    "extensions": [
+                        {
+                            "name": "subtype",
+                            "value": "gene_variant",
+                        }
+                    ],
+                }
+            }
+        }
+        assert bundle.metadata.statistics.collections["variant"].count == 1
+        assert bundle.metadata.statistics.collections["variant"].types == {
+            "Coding": 1
+        }
+
+    def test_references_condition_and_therapy_groups_without_ids(self) -> None:
+        """Assign deterministic local IDs to referenceable group value objects."""
+        record = Mock()
+        record.model_dump.return_value = {
+            "id": "civic.aid:1",
+            "type": "Statement",
+            "condition": {
+                "type": "ConceptSet",
+                "membershipOperator": "AND",
+                "concepts": [
+                    {
+                        "id": "civic.did:1",
+                        "type": "MappableConcept",
+                        "conceptType": "Disease",
+                        "name": "Disease",
+                    },
+                    {
+                        "id": "civic.phenotype:2",
+                        "type": "MappableConcept",
+                        "conceptType": "Phenotype",
+                        "name": "Phenotype",
+                    },
+                ],
+            },
+            "therapeutic": {
+                "type": "ConceptSet",
+                "membershipOperator": "AND",
+                "concepts": [
+                    {
+                        "id": "civic.tid:1",
+                        "type": "MappableConcept",
+                        "conceptType": "Therapy",
+                        "name": "Therapy 1",
+                    },
+                    {
+                        "id": "civic.tid:2",
+                        "type": "MappableConcept",
+                        "conceptType": "Therapy",
+                        "name": "Therapy 2",
+                    },
+                ],
+            },
+        }
+
+        bundle = build_gkm_bundle(
+            [record],
+            GkmOutputMetadata(created_at="2026-08-03"),
+            [],
+        )
+
+        assert len(bundle.conditionSet) == 1
+        assert len(bundle.therapyGroup) == 1
+        condition_set_id = next(iter(bundle.conditionSet))
+        therapy_group_id = next(iter(bundle.therapyGroup))
+        assert condition_set_id.startswith("civic.conditionSet:")
+        assert therapy_group_id.startswith("civic.therapyGroup:")
+        assert bundle.conditionSet[condition_set_id]["id"] == condition_set_id
+        assert bundle.therapyGroup[therapy_group_id]["id"] == therapy_group_id
+        assert set(bundle.disease) == {"civic.did:1"}
+        assert set(bundle.phenotype) == {"civic.phenotype:2"}
+        assert bundle.conditionSet[condition_set_id]["concepts"] == [
+            "#/disease/civic.did:1",
+            "#/phenotype/civic.phenotype:2",
+        ]
+        statement = bundle.assertion["civic.aid:1"]
+        assert statement["condition"] == f"#/conditionSet/{condition_set_id}"
+        assert statement["therapeutic"] == f"#/therapyGroup/{therapy_group_id}"
+
+    def test_references_groups_nested_under_proposition_fields(self) -> None:
+        """Classify groups by their concepts when their parent is ambiguous."""
+        record = Mock()
+        record.model_dump.return_value = {
+            "id": "civic.aid:1",
+            "type": "Statement",
+            "object": {
+                "membershipOperator": "AND",
+                "concepts": [
+                    {
+                        "id": "civic.did:1",
+                        "type": "MappableConcept",
+                        "conceptType": "Disease",
+                        "name": "Disease",
+                    },
+                    {
+                        "id": "civic.phenotype:2",
+                        "type": "MappableConcept",
+                        "conceptType": "Phenotype",
+                        "name": "Phenotype",
+                    },
+                ],
+            },
+            "conditionQualifier": {
+                "membershipOperator": "AND",
+                "concepts": [
+                    {
+                        "id": "civic.tid:1",
+                        "type": "MappableConcept",
+                        "conceptType": "Therapy",
+                        "name": "Therapy",
+                    },
+                    {
+                        "id": "civic.tid:2",
+                        "type": "MappableConcept",
+                        "conceptType": "Therapy",
+                        "name": "Second therapy",
+                    },
+                ],
+            },
+        }
+
+        bundle = build_gkm_bundle(
+            [record],
+            GkmOutputMetadata(created_at="2026-08-03"),
+            [],
+        )
+
+        condition_set_id = next(iter(bundle.conditionSet))
+        therapy_group_id = next(iter(bundle.therapyGroup))
+        statement = bundle.assertion["civic.aid:1"]
+        assert statement["object"] == f"#/conditionSet/{condition_set_id}"
+        assert statement["conditionQualifier"] == (
+            f"#/therapyGroup/{therapy_group_id}"
+        )
+
+    def test_rejects_invalid_group_without_id(self) -> None:
+        """Reject malformed group-shaped data instead of leaving it inline."""
+        record = Mock()
+        record.model_dump.return_value = {
+            "id": "civic.aid:1",
+            "type": "Statement",
+            "therapeutic": {"concepts": []},
+        }
+
+        with pytest.raises(ValidationError):
+            build_gkm_bundle(
+                [record],
+                GkmOutputMetadata(created_at="2026-08-03"),
+                [],
+            )

@@ -91,7 +91,7 @@ def create_vcf(vcf_file_path, include_status):
         [s.value for s in ClinVarSubmissionType],
         case_sensitive=True,
     ),
-    help="The ClinVar submission type to generate GKS JSON for.",
+    help="The ClinVar submission type for the Native JSON export.",
     default=ClinVarSubmissionType.CLINICAL_IMPACT.value,
     show_default=True,
 )
@@ -112,7 +112,7 @@ def create_gks_json(
     submission_type: str,
     output_json: Path,
 ) -> None:
-    """Export ClinVar-ready Assertions as native JSON (with fully expanded objects).
+    """Export ClinVar-ready Assertions as Native JSON (with fully expanded objects).
 
     Selects Assertions that the specified CIViC organization approved and marked
     ready for ClinVar submission. Supports simple molecular profiles and diagnostic,
@@ -130,10 +130,10 @@ def create_gks_json(
     given assertion criteria:
     * Clinical Impact -> diagnostic, prognostic, or predictive assertion
     * Oncogenicity -> oncogenic assertion
-    Therefore, create separate GKS JSON files for each submission type.
+    Therefore, create separate Native JSON files for each submission type.
 
     :param organization_id: The CIViC organization ID that approved the assertion(s) for submission to ClinVar
-    :param submission_type: The ClinVar submission type to generate GKS JSON for.
+    :param submission_type: The ClinVar submission type for the Native JSON export.
         Defaults to clinical impact.
     :param output_json: The output file path to write the JSON file to
     """
@@ -151,6 +151,79 @@ def create_gks_json(
         assertion_approvals,
         output_json,
         submission_type=submission_type_filter,
+        bundle=False,
+    )
+
+
+@cli.command(context_settings=CONTEXT_SETTINGS)
+@click.option(
+    "--organization-id",
+    required=False,
+    help="Only include Assertions approved by this CIViC organization.",
+    type=int,
+)
+@click.option(
+    "-o",
+    "--output-json",
+    required=True,
+    help="Output file path for the GKM Bundle.",
+    type=click.Path(
+        exists=False,
+        readable=True,
+        dir_okay=False,
+        path_type=Path,
+    ),
+)
+def create_gkm_bundle(
+    organization_id: int | None,
+    output_json: Path,
+) -> None:
+    """Export all accepted CIViC Assertions as a GKM Bundle (with JSON Pointers
+    to shared objects).
+
+    By default, selects every accepted Assertion and attaches all of its accepted
+    Approvals. ``organization_id`` instead limits the bundle to Assertions
+    approved by that organization. The bundle contains both clinical significance
+    and oncogenicity Statements.
+
+    Set ``CIVICPY_VARIATION_NORMALIZER_URL`` to use a Variation Normalizer
+    endpoint other than the default.
+
+    \f
+    :param organization_id: Optional CIViC organization whose approved Assertions
+        should be included.
+    :param output_json: Destination JSON filepath.
+    """
+    if organization_id is not None and not _organization_exists(organization_id):
+        return
+
+    assertions: Iterable[civic.Assertion] = civic.get_all_assertions(
+        include_status=[_ACCEPTED_STATUS]
+    )
+    approvals: Iterable[civic.Approval] = civic.get_all_approvals(
+        include_status=[_ACCEPTED_STATUS]
+    )
+
+    if organization_id is not None:
+        approvals = tuple(
+            approval
+            for approval in approvals
+            if approval.organization_id == organization_id
+        )
+        approved_assertion_ids = {approval.assertion_id for approval in approvals}
+        assertions = (
+            assertion
+            for assertion in assertions
+            if assertion.id in approved_assertion_ids
+        )
+
+    assertion_approvals = _pair_assertions_with_approvals(assertions, approvals)
+
+    _create_gks_export(
+        assertion_approvals,
+        output_json,
+        submission_type=None,
+        bundle=True,
     )
 
 
@@ -175,6 +248,7 @@ def _create_gks_export(
     assertion_approvals: Iterable[_AssertionApprovals],
     output_json: Path,
     submission_type: ClinVarSubmissionType | None,
+    bundle: bool,
 ) -> None:
     """Transform eligible CIViC Assertions into GKS Statements and write JSON.
 
@@ -182,6 +256,7 @@ def _create_gks_export(
     :param output_json: Destination JSON filepath.
     :param submission_type: ClinVar submission filter, or ``None`` to include all
         supported Statement types.
+    :param bundle: Write a GKM Bundle if ``True`` or Native JSON if ``False``.
     """
     gks_records, errors = _transform_assertions_to_gks(
         assertion_approvals,
@@ -192,7 +267,7 @@ def _create_gks_export(
         logging.warning("No eligible Assertions found for GKS export")
         return
 
-    CivicGksWriter(output_json, gks_records, errors=errors)
+    CivicGksWriter(output_json, gks_records, errors=errors, bundle=bundle)
 
 
 def _transform_assertions_to_gks(
