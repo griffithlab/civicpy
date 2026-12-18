@@ -227,128 +227,53 @@ Statements. A Statement describes the evidence and provenance for a claim,
 while its Proposition describes the claim itself. Related concepts include
 molecular profiles, diseases, phenotypes, and therapies.
 
-Use :class:`civicpy.exports.civic_gks_writer.CivicGksWriter` to write
-:class:`civicpy.exports.civic_gks_record.CivicGksClinSigAssertion` and
-:class:`civicpy.exports.civic_gks_record.CivicGksOncogenicAssertion` records.
+Exporting Assertions
+~~~~~~~~~~~~~~~~~~~~
+
+.. important::
+
+   GKS JSON export uses the `VICC Variation Normalizer
+   <https://github.com/cancervariants/variation-normalization/>`_ to build
+   categorical variants. The CLI and default Python integration use its REST API,
+   which requires a running service.
+
+   The recommended setup is the `Docker installation
+   <https://github.com/cancervariants/variation-normalization/#docker-installation-preferred>`_.
+   By default, CIViCpy expects the service to be available at
+   ``http://127.0.0.1:8000/variation``. To use a different endpoint, set the
+   ``CIVICPY_VARIATION_NORMALIZER_URL`` environment variable.
+   Python callers may instead pass a custom ``VariationNormalizerDataProxy`` backed
+   by the VICC Variation Normalizer Python API.
 
 Export ClinVar-ready Assertions as GKS JSON::
 
     civicpy create-gks-json --organization-id 1 --submission-type clinical_impact -o civic-gks.json
 
-``create-gkm-bundle-schema`` writes the JSON Schema for a GKM Bundle,
-including collection key patterns and the concrete GKS models accepted by each
-collection. Upstream GKS types use versioned ``w3id`` schema references. VRS,
-Cat-VRS, and VA-Spec versions come from their Python packages; GKS-Core is
-currently pinned to ``1.1.0``. It writes
-``civic-gkm-bundle-v<bundle-format-version>.schema.json`` in the current directory
-and does not query CIViC or require a Variation Normalizer service. Because the
-schema contains remote ``$ref`` values, validation may require network access or
-a validator configured with local copies of the upstream schemas.
+An export can succeed even if it skips some Assertions. Check
+``failedAssertionIds`` to see which Assertions were skipped and ``errors``
+to find out why.
 
+Use :class:`civicpy.exports.civic_gks_writer.CivicGksWriter` to write
+:class:`civicpy.exports.civic_gks_record.CivicGksClinSigAssertion` and
+:class:`civicpy.exports.civic_gks_record.CivicGksOncogenicAssertion` records.
+
+To check whether an Assertion can be transformed into a
+``CivicGksClinSigAssertion`` or ``CivicGksOncogenicAssertion``, call
+``is_valid_for_gks_json`` on the :class:`civic.Assertion` object.
 
 What's in a GKM Bundle
 ~~~~~~~~~~~~~~~~~~~~~~
 
-A bundle is one JSON object with keyed root collections. Shared variants,
-genes, sources, and propositions are stored once and linked with local JSON
-Pointers. A value beginning with ``#/`` refers to another object in the same
-bundle. For example, ``#/molecularProfile/civic.mpid:33`` resolves to
-``bundle["molecularProfile"]["civic.mpid:33"]``.
+A GKM Bundle organizes CIViC data into collections in a single JSON file.
+When several Statements share a variant, gene, source, or proposition, the
+bundle stores it once. Each Statement links to the same entry.
 
-The ``metadata`` identifies the bundle format and version.
-``statistics.collections`` gives the size of every collection. Collections
-that can contain several object types also include counts by type.
-For ``variant``, ``count`` is the number of CIViC variants, while ``types``
-counts their representations as Alleles, copy-number objects, or original
-variant identifiers when VRS is unavailable.
+CIViCpy keeps existing identifiers and generates stable identifiers for shared
+objects that lack one, such as propositions and therapy groups.
 
-The root collections are:
-
-.. list-table::
-   :header-rows: 1
-   :widths: 25 75
-
-   * - Collection
-     - Contents
-   * - ``sequenceReference``
-     - VRS sequence references, keyed by ``refgetAccession``.
-   * - ``location``
-     - Reusable VRS locations, including sequence locations.
-   * - ``variant``
-     - VRS representations grouped by ``civic.vid``, then by protein, coding,
-       genomic, or other level. Each VRS representation retains its GA4GH
-       identifier. Variants that current tooling cannot represent using VRS use
-       ``unsupported`` with the original variant identifier and label.
-   * - ``molecularProfile``
-     - CIViC molecular profiles represented as GKS categorical variants.
-   * - ``feature``, ``disease``, ``phenotype``, and ``conditionSet``
-     - Gene and clinical concepts used by propositions, plus grouped conditions.
-   * - ``therapy`` and ``therapyGroup``
-     - Individual therapies and multi-therapy groups referenced by clinical
-       significance propositions.
-   * - ``variantOrigin``
-     - Variant origin concepts referenced by propositions. Existing external IRI
-       references remain unchanged.
-   * - ``source``, ``method``, and ``organization``
-     - Sources and provenance objects, including the PMID-identified CIViC SOP
-       and CCV framework sources.
-   * - ``proposition``
-     - Assertion propositions and evidence-line target propositions.
-   * - ``evidence`` and ``assertion``
-     - CIViC Evidence and Assertion Statements, keyed by ``civic.eid:`` and
-       ``civic.aid:`` identifiers, respectively.
-
-Objects with source IDs keep them. Variant origins use the code from their first
-mapping. Propositions, condition sets, and therapy groups use a digest of their
-identifying fields in the ``civic.proposition``, ``civic.conditionSet``, and
-``civic.therapyGroup`` namespaces.
-Descriptive changes, such as renaming a therapy or changing an alias, do not
-change an enclosing group's identifier. Member and mapping order also does not
-affect an identifier. Other value objects without stable identities remain
-inline.
-
-.. note::
-
-   The GKM Bundle Format currently uses JSON Pointers in organization and
-   proposition fields that VA-Spec does not type as ``iriReference``. Resolve
-   these fields according to the GKM Bundle Format.
-
-``SequenceReference`` is the only collection whose values do not carry an ``id``
-field; its collection key and ``refgetAccession`` must match.
-For every other collection, the collection key must match the object's ``id``,
-and each local JSON Pointer should resolve within the bundle.
-
-The ``variant`` collection has one extra level of nesting::
-
-    variant["civic.vid:1"]["genomic"]["ga4gh:VA..."]
-
-Exports may succeed even when individual Assertions cannot be transformed.
-Check ``failedAssertionIds`` for omitted CIViC Assertion IDs and ``errors`` for
-the corresponding messages; both are empty when all selected Assertions were
-exported.
-
-Applications can compute these IDs without creating a bundle. The function
-accepts supported Pydantic GKS objects and does not modify them::
-
-    from civicpy.exports.gks.identifiers import compute_identifier
-
-    therapy_group_id = compute_identifier(therapy_group)
-
-If records contain different representations of the same object, the bundle
-keeps the first and logs a warning. Statements and collection keys are sorted so
-the result is deterministic.
-
-Each CIViC variant groups its defining VRS object and normalized members.
-Molecular-profile constraints and members point to the corresponding nested VRS
-representations, preserving protein, coding, and genomic HGVS forms.
-A defining Allele without an HGVS expression is treated as protein-level because
-CIViC uses it for the molecular profile's protein-sequence consequence.
-If current tooling cannot represent a molecular profile's variant using VRS,
-the original variant identifier and label are included as ``unsupported``.
-
-This excerpt uses computed CIViC GKS identifiers from the test data and
-shows only the Statement collections and ``proposition`` so the links are
-easy to see::
+In this example, Assertion ``civic.aid:6`` links to Evidence Item
+``civic.eid:2997`` through ``hasEvidenceItems``. Each Statement's
+``proposition`` links to the claim it makes::
 
     {
       "proposition": {
@@ -391,31 +316,25 @@ easy to see::
       }
     }
 
-Assertion Statements use ``civic.aid:{id}`` keys, while Evidence Statements use
-``civic.eid:{id}`` keys. Evidence lines remain inline because they have no
-stable CIViC ID, but ``hasEvidenceItems`` points to supporting Statements. Follow
-each Statement's ``proposition`` pointer to find its interpretation. The full
-bundle links each proposition to its variant, feature, disease or phenotype,
-and therapy objects in the other root collections.
+.. note::
 
-To check whether an Assertion can be transformed into a
-``CivicGksClinSigAssertion`` or ``CivicGksOncogenicAssertion``, call
-``is_valid_for_gks_json`` on the :class:`civic.Assertion` object.
+   The GKM Bundle Format currently uses JSON Pointers in organization and
+   proposition fields that VA-Spec does not type as ``iriReference``. Resolve
+   these fields according to the GKM Bundle Format.
 
-.. important::
+Each CIViC variant groups its protein, coding, and genomic representations.
+If a variant cannot be represented in VRS, the bundle keeps its original
+identifier and label under ``unsupported``.
 
-   GKS JSON export uses the `VICC Variation Normalizer
-   <https://github.com/cancervariants/variation-normalization/>`_ to build
-   categorical variants. The CLI and default Python integration use its REST API,
-   which requires a running service.
+The bundle's ``metadata`` identifies the format and version.
+``statistics.collections`` summarizes the contents of each collection.
 
-   The recommended setup is the `Docker installation
-   <https://github.com/cancervariants/variation-normalization/#docker-installation-preferred>`_.
-   By default, CIViCpy expects the service to be available at
-   ``http://127.0.0.1:8000/variation``. To use a different endpoint, set the
-   ``CIVICPY_VARIATION_NORMALIZER_URL`` environment variable.
-   Python callers may instead pass a custom ``VariationNormalizerDataProxy`` backed
-   by the VICC Variation Normalizer Python API.
+For a description of each collection, generate the GKM Bundle JSON Schema::
+
+    civicpy create-gkm-bundle-schema
+
+CIViCpy saves ``civic-gkm-bundle-v<bundle-format-version>.schema.json``
+in the current directory.
 
 CivicGksClinSigAssertion
 ~~~~~~~~~~~~~~~~~~~~~~~~
