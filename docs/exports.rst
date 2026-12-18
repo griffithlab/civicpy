@@ -11,11 +11,19 @@ and :mod:`civic_vcf_record` modules in the civicpy.exports namespace::
     >>>from civicpy.exports.civic_vcf_writer import CivicVcfWriter
     >>>from civicpy.exports.civic_vcf_record import CivicVcfRecord
 
-CIViCpy also supports exporting of CIViC assertion records to JSON files, where
-assertions are represented as Global Alliance for Genomics and Health (GA4GH) Genomic
-Knowledge Standards (GKS) objects. GKS JSON exports are maintained via the
-:mod:`civic_gks_writer` and :mod:`civic_gks_record` modules in the civicpy.exports
-namespace::
+CIViCpy can also export CIViC Assertions as Global Alliance for Genomics and
+Health (GA4GH) Genomic Knowledge Standards (GKS) JSON. The
+:mod:`civic_gks_record` module builds GKS records, while
+:mod:`civic_gks_writer` writes them as **native JSON** (with fully expanded
+objects). This format works well for a single record or a small set.
+
+The Genomic Knowledge Model (GKM) also defines **GKS Bundle**, a compact
+JSON format that stores shared objects once and links to them by reference.
+
+See the `GKM Starter Kit <https://ga4gh.github.io/gkm-starter-kit/latest/data/>`_
+to learn more about native JSON and bundles and see examples of both formats.
+
+Import the writer and record classes for native JSON exports::
 
     >>>from civicpy.exports.civic_gks_writer import CivicGksWriter
     >>>from civicpy.exports.civic_gks_record import CivicGksClinSigAssertion, CivicGksOncogenicAssertion
@@ -214,14 +222,18 @@ GKS JSON
 VRS, Cat-VRS, and VA-Spec are part of the Genomic Knowledge Model (GKM),
 developed by the GA4GH Genomic Knowledge Standards (GKS) work stream.
 
-GKS JSON files are written using the :class:`civicpy.exports.civic_gks_writer.CivicGksWriter`
-class to which you add :class:`civicpy.exports.civic_gks_record.CivicGksClinSigAssertion`
-or :class:`civicpy.exports.civic_gks_record.CivicGksOncogenicAssertion` during
-initialization.
+CIViCpy converts CIViC Assertions and their supporting Evidence into GKS
+Statements. A Statement describes the evidence and provenance for a claim,
+while its Proposition describes the claim itself. Related concepts include
+molecular profiles, diseases, phenotypes, and therapies.
 
-In order to verify whether an assertion can be converted to a CivicGksClinSigAssertion
-or CivicGksOncogenicAssertion object, the convenience method ``is_valid_for_gks_json``
-can be called on a :class:`civic.Assertion` object.
+Use :class:`civicpy.exports.civic_gks_writer.CivicGksWriter` to write
+:class:`civicpy.exports.civic_gks_record.CivicGksClinSigAssertion` and
+:class:`civicpy.exports.civic_gks_record.CivicGksOncogenicAssertion` records.
+
+Export ClinVar-ready Assertions as GKS JSON::
+
+    civicpy create-gks-json --organization-id 1 --submission-type clinical_impact -o civic-gks.json
 
 .. important::
 
