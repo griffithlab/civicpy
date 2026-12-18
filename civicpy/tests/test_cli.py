@@ -8,6 +8,12 @@ from unittest.mock import Mock, patch
 import pytest
 
 from civicpy import civic, cli
+from civicpy.exports.gks.bundle import GkmBundle
+from civicpy.exports.gks.bundle.models import (
+    BUNDLE_SCHEMA_FILENAME,
+    BUNDLE_SCHEMA_ID,
+    CIVIC_KNOWLEDGE_MODEL_URL,
+)
 from civicpy.exports.civic_gks_writer import GksOutput
 
 
@@ -42,6 +48,42 @@ def check_metadata(metadata: dict[str, Any]) -> None:
 
 
 class TestCli(object):
+    def test_create_gkm_bundle_schema(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Write the JSON Schema for a CIViC GKM Bundle from the CLI."""
+        monkeypatch.chdir(tmp_path)
+        output_path = tmp_path / BUNDLE_SCHEMA_FILENAME
+
+        try:
+            cli.create_gkm_bundle_schema([])
+        except SystemExit as error:
+            assert error.code == 0
+
+        with output_path.open() as read_file:
+            schema = json.load(read_file)
+
+        assert schema == GkmBundle.model_json_schema()
+        assert "Allele" not in schema["$defs"]
+        assert "VariantOncogenicityStatement" not in schema["$defs"]
+        assert "GksAllele" not in schema["$defs"]
+        assert "GksVariantOncogenicityStatement" not in schema["$defs"]
+        assert schema["$schema"] == "https://json-schema.org/draft/2020-12/schema"
+        assert schema["$id"] == BUNDLE_SCHEMA_ID
+        assert schema["description"] == (
+            "CIViC organizes curated cancer variant knowledge around "
+            "variants and molecular profiles with evidence from source "
+            "publications, summary assertions, and clinical context such "
+            "as diseases, therapies, phenotypes, variant origins, and "
+            "curating organizations. This schema describes a GA4GH GKM "
+            "representation of those CIViC concepts. Top-level keys use "
+            "CIViC knowledge model terms where possible, with additional "
+            "keys for supporting GKM representation details. For the "
+            f"CIViC data model, see {CIVIC_KNOWLEDGE_MODEL_URL}."
+        )
+        assert schema["civicBundleFormat"] == "civic-gkm-bundle"
+        assert schema["civicBundleFormatVersion"] == "0.1.0-a0"
+
     @pytest.mark.skip(reason="Long running test")
     def test_create_cache(self):
         tmp_file = tempfile.NamedTemporaryFile("w", delete=False)

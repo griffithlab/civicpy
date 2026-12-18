@@ -1040,7 +1040,7 @@ class _CivicGksEvidenceAssertionMixin:
     ) -> AlleleOriginQualifier:
         """Create the mapped allele origin concept for a CIViC record.
 
-        The first mapping code identifies the object in a CIViC GKS bundle.
+        The first mapping code identifies the object in a CIViC GKM Bundle.
 
         :param record: CIViC assertion or evidence item.
         :return: Mapped allele origin qualifier.

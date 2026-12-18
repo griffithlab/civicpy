@@ -1,6 +1,6 @@
 """Compute stable CIViC identifiers for GKM objects without source IDs.
 
-The CIViC GKM Bundle Format uses these identifiers for referenceable objects
+The CIViC GKM Bundle format uses these identifiers for referenceable objects
 without an ID defined by CIViC. For example, molecular profiles already have
 ``civic.mpid`` IDs, while propositions and groups need computed identifiers.
 """
@@ -54,7 +54,7 @@ class AlleleOriginQualifier(MappableConcept):
     """Represent an allele origin concept with computable bundle identity.
 
     Both fields are required because they exclusively define the computed
-    identifier for this GKS Bundle Format concept.
+    identifier for this GKM Bundle format concept.
     """
 
     name: str

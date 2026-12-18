@@ -1,5 +1,6 @@
 """Define CIViCpy command-line workflows for cache management and data export."""
 
+import json
 import logging
 from collections import OrderedDict
 from collections.abc import Iterable, Iterator
@@ -13,6 +14,8 @@ from civicpy import civic
 from civicpy.__env__ import LOCAL_CACHE_PATH
 from civicpy.__version__ import __version__
 from civicpy.civic import CoordinateQuery
+from civicpy.exports.gks.bundle import GkmBundle
+from civicpy.exports.gks.bundle.models import BUNDLE_SCHEMA_FILENAME
 from civicpy.exports.gks.models import GkmAssertionError, GkmRecord
 from civicpy.exports.civic_gks_record import (
     CivicGksRecordError,
@@ -149,6 +152,20 @@ def create_gks_json(
         output_json,
         submission_type=submission_type_filter,
     )
+
+
+@cli.command(context_settings=CONTEXT_SETTINGS)
+def create_gkm_bundle_schema() -> None:
+    """Write the JSON Schema for a CIViC GKM Bundle.
+
+    The schema describes the keyed bundle collections, their identifier patterns,
+    and the concrete VRS, Cat-VRS, and VA-Spec models accepted in each collection.
+    It is written to the current directory using a filename derived from the
+    bundle format name and version.
+    """
+    output_json = Path(BUNDLE_SCHEMA_FILENAME)
+    with output_json.open("w", encoding="utf-8") as write_file:
+        json.dump(GkmBundle.model_json_schema(), write_file, indent=2)
 
 
 def _create_gks_export(

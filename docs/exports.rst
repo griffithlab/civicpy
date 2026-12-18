@@ -17,7 +17,7 @@ Health (GA4GH) Genomic Knowledge Standards (GKS) JSON. The
 :mod:`civic_gks_writer` writes them as **native JSON** (with fully expanded
 objects). This format works well for a single record or a small set.
 
-The Genomic Knowledge Model (GKM) also defines **GKS Bundle**, a compact
+The Genomic Knowledge Model (GKM) also defines **GKM Bundle**, a compact
 JSON format that stores shared objects once and links to them by reference.
 
 See the `GKM Starter Kit <https://ga4gh.github.io/gkm-starter-kit/latest/data/>`_
@@ -234,6 +234,173 @@ Use :class:`civicpy.exports.civic_gks_writer.CivicGksWriter` to write
 Export ClinVar-ready Assertions as GKS JSON::
 
     civicpy create-gks-json --organization-id 1 --submission-type clinical_impact -o civic-gks.json
+
+``create-gkm-bundle-schema`` writes the JSON Schema for a GKM Bundle,
+including collection key patterns and the concrete GKS models accepted by each
+collection. Upstream GKS types use versioned ``w3id`` schema references. VRS,
+Cat-VRS, and VA-Spec versions come from their Python packages; GKS-Core is
+currently pinned to ``1.1.0``. It writes
+``civic-gkm-bundle-v<bundle-format-version>.schema.json`` in the current directory
+and does not query CIViC or require a Variation Normalizer service. Because the
+schema contains remote ``$ref`` values, validation may require network access or
+a validator configured with local copies of the upstream schemas.
+
+
+What's in a GKM Bundle
+~~~~~~~~~~~~~~~~~~~~~~
+
+A bundle is one JSON object with keyed root collections. Shared variants,
+genes, sources, and propositions are stored once and linked with local JSON
+Pointers. A value beginning with ``#/`` refers to another object in the same
+bundle. For example, ``#/molecularProfile/civic.mpid:33`` resolves to
+``bundle["molecularProfile"]["civic.mpid:33"]``.
+
+The ``metadata`` identifies the bundle format and version.
+``statistics.collections`` gives the size of every collection. Collections
+that can contain several object types also include counts by type.
+For ``variant``, ``count`` is the number of CIViC variants, while ``types``
+counts their representations as Alleles, copy-number objects, or original
+variant identifiers when VRS is unavailable.
+
+The root collections are:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 25 75
+
+   * - Collection
+     - Contents
+   * - ``sequenceReference``
+     - VRS sequence references, keyed by ``refgetAccession``.
+   * - ``location``
+     - Reusable VRS locations, including sequence locations.
+   * - ``variant``
+     - VRS representations grouped by ``civic.vid``, then by protein, coding,
+       genomic, or other level. Each VRS representation retains its GA4GH
+       identifier. Variants that current tooling cannot represent using VRS use
+       ``unsupported`` with the original variant identifier and label.
+   * - ``molecularProfile``
+     - CIViC molecular profiles represented as GKS categorical variants.
+   * - ``feature``, ``disease``, ``phenotype``, and ``conditionSet``
+     - Gene and clinical concepts used by propositions, plus grouped conditions.
+   * - ``therapy`` and ``therapyGroup``
+     - Individual therapies and multi-therapy groups referenced by clinical
+       significance propositions.
+   * - ``variantOrigin``
+     - Variant origin concepts referenced by propositions. Existing external IRI
+       references remain unchanged.
+   * - ``source``, ``method``, and ``organization``
+     - Sources and provenance objects, including the PMID-identified CIViC SOP
+       and CCV framework sources.
+   * - ``proposition``
+     - Assertion propositions and evidence-line target propositions.
+   * - ``evidence`` and ``assertion``
+     - CIViC Evidence and Assertion Statements, keyed by ``civic.eid:`` and
+       ``civic.aid:`` identifiers, respectively.
+
+Objects with source IDs keep them. Variant origins use the code from their first
+mapping. Propositions, condition sets, and therapy groups use a digest of their
+identifying fields in the ``civic.proposition``, ``civic.conditionSet``, and
+``civic.therapyGroup`` namespaces.
+Descriptive changes, such as renaming a therapy or changing an alias, do not
+change an enclosing group's identifier. Member and mapping order also does not
+affect an identifier. Other value objects without stable identities remain
+inline.
+
+.. note::
+
+   The GKM Bundle Format currently uses JSON Pointers in organization and
+   proposition fields that VA-Spec does not type as ``iriReference``. Resolve
+   these fields according to the GKM Bundle Format.
+
+``SequenceReference`` is the only collection whose values do not carry an ``id``
+field; its collection key and ``refgetAccession`` must match.
+For every other collection, the collection key must match the object's ``id``,
+and each local JSON Pointer should resolve within the bundle.
+
+The ``variant`` collection has one extra level of nesting::
+
+    variant["civic.vid:1"]["genomic"]["ga4gh:VA..."]
+
+Exports may succeed even when individual Assertions cannot be transformed.
+Check ``failedAssertionIds`` for omitted CIViC Assertion IDs and ``errors`` for
+the corresponding messages; both are empty when all selected Assertions were
+exported.
+
+Applications can compute these IDs without creating a bundle. The function
+accepts supported Pydantic GKS objects and does not modify them::
+
+    from civicpy.exports.gks.identifiers import compute_identifier
+
+    therapy_group_id = compute_identifier(therapy_group)
+
+If records contain different representations of the same object, the bundle
+keeps the first and logs a warning. Statements and collection keys are sorted so
+the result is deterministic.
+
+Each CIViC variant groups its defining VRS object and normalized members.
+Molecular-profile constraints and members point to the corresponding nested VRS
+representations, preserving protein, coding, and genomic HGVS forms.
+A defining Allele without an HGVS expression is treated as protein-level because
+CIViC uses it for the molecular profile's protein-sequence consequence.
+If current tooling cannot represent a molecular profile's variant using VRS,
+the original variant identifier and label are included as ``unsupported``.
+
+This excerpt uses computed CIViC GKS identifiers from the test data and
+shows only the Statement collections and ``proposition`` so the links are
+easy to see::
+
+    {
+      "proposition": {
+        "civic.proposition:-AKWXtNluL_XZYk5cDaaV7bKw6fKlPmD": {
+          "id": "civic.proposition:-AKWXtNluL_XZYk5cDaaV7bKw6fKlPmD",
+          "type": "VariantClinicalSignificanceProposition",
+          "subject": "#/molecularProfile/civic.mpid:33",
+          "geneContextQualifier": "#/feature/civic.gid:19",
+          "predicate": "hasClinicalSignificanceFor",
+          "objectCondition": "#/disease/civic.did:8"
+        },
+        "civic.proposition:lzu38uLu_bvAPfb7Jo_ol8741OJaSdnu": {
+          "id": "civic.proposition:lzu38uLu_bvAPfb7Jo_ol8741OJaSdnu",
+          "type": "VariantTherapeuticResponseProposition",
+          "subject": "#/molecularProfile/civic.mpid:33",
+          "predicate": "predictsSensitivityTo",
+          "object": "#/therapy/civic.tid:146"
+        }
+      },
+      "assertion": {
+        "civic.aid:6": {
+          "id": "civic.aid:6",
+          "type": "Statement",
+          "proposition": "#/proposition/civic.proposition:-AKWXtNluL_XZYk5cDaaV7bKw6fKlPmD",
+          "hasEvidenceLines": [
+            {
+              "type": "EvidenceLine",
+              "hasEvidenceItems": ["#/evidence/civic.eid:2997"],
+              "targetProposition": "#/proposition/civic.proposition:lzu38uLu_bvAPfb7Jo_ol8741OJaSdnu"
+            }
+          ]
+        }
+      },
+      "evidence": {
+        "civic.eid:2997": {
+          "id": "civic.eid:2997",
+          "type": "Statement",
+          "proposition": "#/proposition/civic.proposition:lzu38uLu_bvAPfb7Jo_ol8741OJaSdnu"
+        }
+      }
+    }
+
+Assertion Statements use ``civic.aid:{id}`` keys, while Evidence Statements use
+``civic.eid:{id}`` keys. Evidence lines remain inline because they have no
+stable CIViC ID, but ``hasEvidenceItems`` points to supporting Statements. Follow
+each Statement's ``proposition`` pointer to find its interpretation. The full
+bundle links each proposition to its variant, feature, disease or phenotype,
+and therapy objects in the other root collections.
+
+To check whether an Assertion can be transformed into a
+``CivicGksClinSigAssertion`` or ``CivicGksOncogenicAssertion``, call
+``is_valid_for_gks_json`` on the :class:`civic.Assertion` object.
 
 .. important::
 
