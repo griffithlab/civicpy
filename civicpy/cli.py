@@ -132,10 +132,13 @@ def create_gks_json(
     * Oncogenicity -> oncogenic assertion
     Therefore, create separate Native JSON files for each submission type.
 
+    \f
     :param organization_id: The CIViC organization ID that approved the assertion(s) for submission to ClinVar
     :param submission_type: The ClinVar submission type for the Native JSON export.
         Defaults to clinical impact.
     :param output_json: The output file path to write the JSON file to
+    :raises ValueError: If the submission type or output format is invalid.
+    :raises OSError: If the file cannot be written.
     """
     if not _organization_exists(organization_id):
         return
@@ -193,6 +196,8 @@ def create_gkm_bundle(
     :param organization_id: Optional CIViC organization whose approved Assertions
         should be included.
     :param output_json: Destination JSON filepath.
+    :raises ValueError: If the output path or bundle data is invalid.
+    :raises OSError: If the file cannot be written.
     """
     if organization_id is not None and not _organization_exists(organization_id):
         return
@@ -257,6 +262,8 @@ def _create_gks_export(
     :param submission_type: ClinVar submission filter, or ``None`` to include all
         supported Statement types.
     :param bundle: Write a GKM Bundle if ``True`` or Native JSON if ``False``.
+    :raises ValueError: If the output path or export data is invalid.
+    :raises OSError: If the file cannot be written.
     """
     gks_records, errors = _transform_assertions_to_gks(
         assertion_approvals,

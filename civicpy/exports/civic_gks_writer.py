@@ -63,9 +63,11 @@ class CivicGksWriter:
         :param filepath: Destination JSON filepath.
         :param gks_records: VA-Spec GKS Statements translated from CIViC
             Assertions.
-        :param errors: Assertions that could not be represented in the export.
+        :param errors: Failed Assertions. Only Native JSON includes messages.
         :param bundle: Write a GKM Bundle if ``True`` or Native JSON by default.
-        :raises ValueError: If ``filepath`` does not use the ``.json`` suffix.
+        :raises ValueError: If the path lacks a ``.json`` suffix or the records
+            cannot be represented in the requested format.
+        :raises OSError: If the file cannot be written.
         """
         if filepath.suffix.lower() != ".json":
             raise ValueError("Output file path must end in '.json'.")

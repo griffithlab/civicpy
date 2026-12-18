@@ -155,7 +155,8 @@ class _BundleBuilder:
 
         :param records: Inlined VA-Spec GKS Statements.
         :param metadata: Provenance metadata for the generated bundle.
-        :param errors: Transformation errors to include in the bundle.
+        :param errors: Errors whose Assertion IDs populate ``failedAssertionIds``.
+        :raises BundleError: If a Statement or nested object cannot be stored.
         :return: Validated CIViC GKM Bundle.
         """
         serialized_records = sorted(
@@ -242,6 +243,7 @@ class _BundleBuilder:
 
         :param record: Serialized GKS object.
         :param collection: Root collection where the object belongs.
+        :raises BundleError: If the object has no usable ID or refget accession.
         :return: Identifier used as the collection key.
         """
         identifier = record.get(ID_FIELD)
@@ -263,7 +265,13 @@ class _BundleBuilder:
         collection_key: str,
         source_value: Any,
     ) -> bool:
-        """Record a source value, returning whether its key was already seen."""
+        """Keep the first value for a key and warn if later values differ.
+
+        :param collection: Destination collection.
+        :param collection_key: Object key within the collection.
+        :param source_value: Value to compare before replacing nested objects.
+        :return: Whether the collection already contains this key.
+        """
         source_key = (collection, collection_key)
         serialization = json.dumps(
             source_value, sort_keys=True, separators=(",", ":"), default=str
@@ -292,6 +300,8 @@ class _BundleBuilder:
 
         :param record: Serialized, identified GKS object to store.
         :param collection: Root collection where the object belongs.
+        :raises BundleError: If the object lacks a key or a nested object
+            cannot be stored.
         :return: JSON Pointer to the stored object.
         """
         # Build the collection key and a stable form used to detect conflicts.
@@ -313,7 +323,11 @@ class _BundleBuilder:
     def _store_molecular_profile_variants(
         self, molecular_profile: Mapping[str, Any]
     ) -> None:
-        """Group a profile's VRS representations under its CIViC VID."""
+        """Store VRS representations or the original coding under the CIViC VID.
+
+        :param molecular_profile: Serialized Cat-VRS molecular profile.
+        :raises BundleError: If the profile maps to multiple CIViC variants.
+        """
         variant_id = self._find_civic_variant_id(molecular_profile)
         if variant_id is None:
             return
@@ -361,7 +375,6 @@ class _BundleBuilder:
 
         :param variant_id: CIViC variant collection key.
         :param representations: Variant representations to store.
-        :return: ``None``.
         """
         if self._is_duplicate(Collection.VARIANT, variant_id, representations):
             return
@@ -371,7 +384,11 @@ class _BundleBuilder:
     def _collect_vrs_representations(
         self, molecular_profile: Mapping[str, Any]
     ) -> tuple[dict[str, dict[str, Any]], set[str]]:
-        """Collect a profile's identified VRS objects and defining object IDs."""
+        """Collect a profile's identified VRS objects and defining object IDs.
+
+        :param molecular_profile: Serialized Cat-VRS molecular profile.
+        :return: Variations keyed by ID and the IDs found in constraints.
+        """
         variations: dict[str, dict[str, Any]] = {}
         defining_vrs_ids: set[str] = set()
         for constraint in molecular_profile.get("constraints", []):
@@ -393,7 +410,13 @@ class _BundleBuilder:
         variations: Mapping[str, dict[str, Any]],
         defining_vrs_ids: set[str],
     ) -> dict[str, GkmBundleObject]:
-        """Group VRS objects by coordinate level and index their references."""
+        """Group VRS objects by coordinate level and index their references.
+
+        :param variant_id: CIViC VID used in each JSON Pointer.
+        :param variations: VRS variations keyed by ID.
+        :param defining_vrs_ids: IDs from the profile's constraints.
+        :return: Variations keyed by representation and then by VRS ID.
+        """
         grouped: dict[str, GkmBundleObject] = {}
         for vrs_id, variation in variations.items():
             representation = self._classify_vrs_representation(
@@ -433,7 +456,12 @@ class _BundleBuilder:
     def _add_vrs_representation(
         variations: dict[str, dict[str, Any]], value: Any
     ) -> str | None:
-        """Add an identified VRS variation and return its identifier."""
+        """Add an identified VRS variation and return its identifier.
+
+        :param variations: Index to update in place.
+        :param value: Candidate variation from a constraint or member.
+        :return: VRS ID, or ``None`` for an unsupported or unidentified value.
+        """
         if (
             not isinstance(value, Mapping)
             or value.get(TYPE_FIELD) not in _VRS_VARIATION_TYPES
@@ -451,7 +479,12 @@ class _BundleBuilder:
     def _classify_vrs_representation(
         variation: Mapping[str, Any], *, is_defining: bool
     ) -> VariantRepresentation:
-        """Classify a VRS object by its HGVS syntax and constraint context."""
+        """Classify a VRS object by its HGVS syntax and constraint context.
+
+        :param variation: Serialized VRS variation.
+        :param is_defining: Whether a profile constraint defines this variation.
+        :return: Representation category for the bundle.
+        """
         syntaxes = {
             expression.get("syntax")
             for expression in variation.get("expressions", [])
@@ -555,7 +588,7 @@ class _BundleBuilder:
         value: Mapping[str, Any],
         field_name: str,
     ) -> Collection | None:
-        """Identify a group without a source-provided ID from its parent field.
+        """Identify a group without a source-provided ID by concept type or parent field.
 
         :param value: Serialized nested GKS object.
         :param field_name: Parent field containing the nested value.
@@ -588,7 +621,12 @@ class _BundleBuilder:
         return self._store_bundle_object({ID_FIELD: identifier, **value}, collection)
 
     def _store_variant_origin(self, value: dict[str, Any]) -> GkmBundleReference:
-        """Store a variant origin under the code from its first mapping."""
+        """Store a variant origin under the code from its first mapping.
+
+        :param value: Serialized variant origin.
+        :raises BundleError: If the first mapping lacks a nonempty string code.
+        :return: JSON Pointer to the stored origin.
+        """
         try:
             code = value[MAPPINGS_FIELD][0][CODING_FIELD][CODE_FIELD]
         except (KeyError, IndexError, TypeError) as error:
@@ -616,6 +654,7 @@ class _BundleBuilder:
         :param value: Serialized GKS object without a source-provided ID.
         :param collection: Bundle collection selected for the object.
         :raises BundleError: If the serialized object is unsupported.
+        :raises ValidationError: If the object fails model validation.
         :return: Validated Pydantic GKS model.
         """
         model_class = _COMPUTED_IDENTIFIER_MODEL_BY_COLLECTION.get(collection)
@@ -653,8 +692,10 @@ def build_gkm_bundle(
         Assertions.
     :param metadata: Provenance metadata for the generated bundle. Defaults to
         metadata using today's date.
-    :param errors: Transformation errors to include in the bundle. Defaults to
-        an empty list.
+    :param errors: Transformation errors whose IDs populate ``failedAssertionIds``.
+        Defaults to an empty list.
+    :raises BundleError: If a Statement or nested object cannot be stored.
+    :raises ValidationError: If an object fails model validation.
     :return: Validated, reference-linked CIViC GKM Bundle.
     """
     return _BundleBuilder().build(

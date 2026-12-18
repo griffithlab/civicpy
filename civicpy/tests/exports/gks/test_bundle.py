@@ -1,4 +1,4 @@
-"""Test the CIViC GKM Bundle schema."""
+"""Test CIViC GKM Bundle construction and schema generation."""
 
 from datetime import date
 from unittest.mock import Mock
@@ -226,7 +226,7 @@ class TestCivicGkmBundleOutput:
         assert all(_VARIANT_REPRESENTATION_DESCRIPTIONS.values())
 
     def test_builds_empty_bundle_with_errors(self) -> None:
-        """Retain errors and zero counts when no Statements are available."""
+        """Retain failed Assertion IDs and zero counts when no Statements are available."""
         error = GkmAssertionError(
             assertion_id=1,
             message="Unsupported value: #/this/is/not/a/bundle/reference",
@@ -301,6 +301,7 @@ class TestCivicGkmBundleOutput:
     def test_duplicate_object_retains_first_without_orphans(
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
+        """Keep the first duplicate and skip objects unique to later copies."""
         first_record = Mock()
         first_record.model_dump.return_value = {
             "id": "civic.aid:1",
