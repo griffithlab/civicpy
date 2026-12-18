@@ -17,7 +17,7 @@ Health (GA4GH) Genomic Knowledge Standards (GKS) JSON. The
 :mod:`civic_gks_writer` writes them as **native JSON** (with fully expanded
 objects). This format works well for a single record or a small set.
 
-The Genomic Knowledge Model (GKM) also defines **GKS Bundle**, a compact
+The Genomic Knowledge Model (GKM) also defines **GKM Bundle**, a compact
 JSON format that stores shared objects once and links to them by reference.
 
 See the `GKM Starter Kit <https://ga4gh.github.io/gkm-starter-kit/latest/data/>`_
@@ -227,13 +227,8 @@ Statements. A Statement describes the evidence and provenance for a claim,
 while its Proposition describes the claim itself. Related concepts include
 molecular profiles, diseases, phenotypes, and therapies.
 
-Use :class:`civicpy.exports.civic_gks_writer.CivicGksWriter` to write
-:class:`civicpy.exports.civic_gks_record.CivicGksClinSigAssertion` and
-:class:`civicpy.exports.civic_gks_record.CivicGksOncogenicAssertion` records.
-
-Export ClinVar-ready Assertions as GKS JSON::
-
-    civicpy create-gks-json --organization-id 1 --submission-type clinical_impact -o civic-gks.json
+Exporting Assertions
+~~~~~~~~~~~~~~~~~~~~
 
 .. important::
 
@@ -249,6 +244,97 @@ Export ClinVar-ready Assertions as GKS JSON::
    ``CIVICPY_VARIATION_NORMALIZER_URL`` environment variable.
    Python callers may instead pass a custom ``VariationNormalizerDataProxy`` backed
    by the VICC Variation Normalizer Python API.
+
+Export ClinVar-ready Assertions as GKS JSON::
+
+    civicpy create-gks-json --organization-id 1 --submission-type clinical_impact -o civic-gks.json
+
+An export can succeed even if it skips some Assertions. Check
+``failedAssertionIds`` to see which Assertions were skipped and ``errors``
+to find out why.
+
+Use :class:`civicpy.exports.civic_gks_writer.CivicGksWriter` to write
+:class:`civicpy.exports.civic_gks_record.CivicGksClinSigAssertion` and
+:class:`civicpy.exports.civic_gks_record.CivicGksOncogenicAssertion` records.
+
+To check whether an Assertion can be transformed into a
+``CivicGksClinSigAssertion`` or ``CivicGksOncogenicAssertion``, call
+``is_valid_for_gks_json`` on the :class:`civic.Assertion` object.
+
+What's in a GKM Bundle
+~~~~~~~~~~~~~~~~~~~~~~
+
+A GKM Bundle organizes CIViC data into collections in a single JSON file.
+When several Statements share a variant, gene, source, or proposition, the
+bundle stores it once. Each Statement links to the same entry.
+
+CIViCpy keeps existing identifiers and generates stable identifiers for shared
+objects that lack one, such as propositions and therapy groups.
+
+In this example, Assertion ``civic.aid:6`` links to Evidence Item
+``civic.eid:2997`` through ``hasEvidenceItems``. Each Statement's
+``proposition`` links to the claim it makes::
+
+    {
+      "proposition": {
+        "civic.proposition:-AKWXtNluL_XZYk5cDaaV7bKw6fKlPmD": {
+          "id": "civic.proposition:-AKWXtNluL_XZYk5cDaaV7bKw6fKlPmD",
+          "type": "VariantClinicalSignificanceProposition",
+          "subject": "#/molecularProfile/civic.mpid:33",
+          "geneContextQualifier": "#/feature/civic.gid:19",
+          "predicate": "hasClinicalSignificanceFor",
+          "objectCondition": "#/disease/civic.did:8"
+        },
+        "civic.proposition:lzu38uLu_bvAPfb7Jo_ol8741OJaSdnu": {
+          "id": "civic.proposition:lzu38uLu_bvAPfb7Jo_ol8741OJaSdnu",
+          "type": "VariantTherapeuticResponseProposition",
+          "subject": "#/molecularProfile/civic.mpid:33",
+          "predicate": "predictsSensitivityTo",
+          "object": "#/therapy/civic.tid:146"
+        }
+      },
+      "assertion": {
+        "civic.aid:6": {
+          "id": "civic.aid:6",
+          "type": "Statement",
+          "proposition": "#/proposition/civic.proposition:-AKWXtNluL_XZYk5cDaaV7bKw6fKlPmD",
+          "hasEvidenceLines": [
+            {
+              "type": "EvidenceLine",
+              "hasEvidenceItems": ["#/evidence/civic.eid:2997"],
+              "targetProposition": "#/proposition/civic.proposition:lzu38uLu_bvAPfb7Jo_ol8741OJaSdnu"
+            }
+          ]
+        }
+      },
+      "evidence": {
+        "civic.eid:2997": {
+          "id": "civic.eid:2997",
+          "type": "Statement",
+          "proposition": "#/proposition/civic.proposition:lzu38uLu_bvAPfb7Jo_ol8741OJaSdnu"
+        }
+      }
+    }
+
+.. note::
+
+   The GKM Bundle Format currently uses JSON Pointers in organization and
+   proposition fields that VA-Spec does not type as ``iriReference``. Resolve
+   these fields according to the GKM Bundle Format.
+
+Each CIViC variant groups its protein, coding, and genomic representations.
+If a variant cannot be represented in VRS, the bundle keeps its original
+identifier and label under ``unsupported``.
+
+The bundle's ``metadata`` identifies the format and version.
+``statistics.collections`` summarizes the contents of each collection.
+
+For a description of each collection, generate the GKM Bundle JSON Schema::
+
+    civicpy create-gkm-bundle-schema
+
+CIViCpy saves ``civic-gkm-bundle-v<bundle-format-version>.schema.json``
+in the current directory.
 
 CivicGksClinSigAssertion
 ~~~~~~~~~~~~~~~~~~~~~~~~

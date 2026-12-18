@@ -26,3 +26,8 @@ command when a different service should be used::
     export CIVICPY_VARIATION_NORMALIZER_URL=https://variation-normalizer.example/variation
 
 .. program-output:: civicpy create-gks-json -h
+
+Create GKM Bundle JSON Schema
+-----------------------------
+
+.. program-output:: civicpy create-gkm-bundle-schema -h
